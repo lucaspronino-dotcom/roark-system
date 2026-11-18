@@ -1,5 +1,6 @@
 """Extract tenant receipt history without changing contracts or inferring paid periods."""
 import argparse
+from collections import defaultdict
 from datetime import datetime, timezone
 import hashlib
 import importlib.util
@@ -15,6 +16,10 @@ FIELDS = ['IdClave', 'Id Recibo', 'IdReciboProp', 'Contrato', 'Fecha Alta', 'Tot
           'SaldoB', 'SaldoODebe', 'Anulado', 'EsDeuda', 'BalanceIni', 'Alquiler',
           'Punitorios', 'Conceptos', 'Periodo-Mes', 'PeriodoTXT', 'PeridoDeudaTXT',
           'Obs', 'txtcomprobante', 'Tipo', 'nroRecibo', 'NroReciboC', 'NroReciboGral']
+MOVEMENT_FIELDS = {
+    'description': 'Movimiento', 'date': 'Fecha', 'dueDate': 'ProximoVencimiento',
+    'income': 'Ingreso', 'expense': 'Egreso',
+}
 
 
 def amount(value):
@@ -26,13 +31,25 @@ def amount(value):
     return format(parsed, '.2f')
 
 
-def prepare_history(rows, contracts_plan, source_hash):
+def prepare_history(rows, contracts_plan, source_hash, movements=(), owner_entries=()):
     if contracts_plan['sourceHash'] != source_hash:
         raise ValueError('ODS differs from the selected contracts plan')
     contracts = {c['settings']['legacy']['contractId']: c for c in contracts_plan['contracts']}
     people = {p['id']: p for p in contracts_plan['people']}
     tenants = {t['id']: t for t in contracts_plan['tenants']}
     properties = {p['id']: p for p in contracts_plan['properties']}
+    payment_details = defaultdict(list)
+    for source_row, movement in movements:
+        key = (movement.get('Recibonro', '').strip(), movement.get('Contrato', '').strip())
+        if all(key):
+            payment_details[key].append(dict(sourceRow=source_row, **{
+                name: movement.get(column, '').strip() or None
+                for name, column in MOVEMENT_FIELDS.items()
+            }))
+    receipts_by_source = {row.get('IdClave'): (source_row, row) for source_row, row in rows}
+    owner_entries_by_receipt = defaultdict(list)
+    for source_row, entry in owner_entries:
+        owner_entries_by_receipt[entry.get('IdRecibo')].append((source_row, entry))
     result = dict(version=1, type='legacy-tenant-history', sourceHash=source_hash,
                   receipts=[], skipped=[], reviewCount=0)
     seen, numbers = set(), set()
@@ -80,6 +97,35 @@ def prepare_history(rows, contracts_plan, source_hash):
                           tenantName=person_name, propertyAddress=property_row['address'], folder=property_row['folder'],
                           cancelled=cancelled == 'VERDADERO', reviewReasons=reasons,
                           original={field: row.get(field, '') for field in FIELDS})))
+        details = payment_details.get((source_id, old_contract))
+        if details:
+            result['receipts'][-1]['snapshot']['paymentDetails'] = details
+        if source_id.isdecimal():
+            auxiliary_id, owner_id = str(int(source_id) - 1), str(int(source_id) + 1)
+            auxiliary_row, auxiliary = receipts_by_source.get(auxiliary_id, (None, {}))
+            owner_row, owner = receipts_by_source.get(owner_id, (None, {}))
+            if (auxiliary.get('Contrato') != old_contract or auxiliary.get('Id Recibo', '').strip() not in ('', '0')
+                    or auxiliary.get('Fecha Alta') != row.get('Fecha Alta')):
+                continue
+            base = m.number(auxiliary.get('MontoPagadoA', ''))
+            deduction = m.number(auxiliary.get('MontoPagadoB', ''))
+            if (base is None or deduction is None or deduction >= 0 or total is None
+                    or base + deduction != m.Decimal(total) or m.number(auxiliary.get('Total', '')) != m.Decimal(total)):
+                continue
+            candidates = []
+            if (owner.get('Fecha Alta') == row.get('Fecha Alta') and owner.get('Propietario', '').strip() not in ('', '0')
+                    and payment_details.get((owner_id, old_contract))):
+                for entry_row, entry in owner_entries_by_receipt.get(owner_id, []):
+                    if entry.get('Propietario') != owner['Propietario'] or entry.get('FechaAbonado') != row.get('Fecha Alta'):
+                        continue
+                    _, separator, description = entry.get('Detalle', '').partition(' - Honorarios: ')
+                    if (separator and description.strip() and not description.strip().casefold().startswith('alquiler')
+                            and m.number(entry.get('Ingreso', '')) == 0 and m.number(entry.get('Egreso', '')) == 0):
+                        candidates.append(dict(sourceRow=entry_row, description=description.strip()))
+            result['receipts'][-1]['snapshot']['paymentDeduction'] = dict(
+                amount=amount(auxiliary['MontoPagadoB']), auxiliaryRow=auxiliary_row,
+                auxiliaryId=auxiliary_id, ownerReceiptRow=owner_row if candidates else None,
+                candidates=candidates)
     return result
 
 
@@ -97,20 +143,28 @@ def main():
     target = output / 'history-plan.json'
     if target.exists():
         raise ValueError('History plan exists; choose a new output directory')
-    rows = []
+    rows, movements, owner_entries = [], [], []
+    sheet_fields = {
+        'Recibos': (rows, {*FIELDS, 'Propietario'}),
+        'Movimientos': (movements, {'Recibonro', 'Contrato', *MOVEMENT_FIELDS.values()}),
+        'ResumendeCuentaPropietario': (owner_entries, {
+            'IdRecibo', 'Propietario', 'FechaAbonado', 'Detalle', 'Ingreso', 'Egreso',
+        }),
+    }
     def collect(sheet, headers, cells, repeat, location):
-        if sheet == 'Recibos':
+        if sheet in sheet_fields:
             if repeat > 10000:
-                raise ValueError('Unexpected repeated receipts')
-            row = {h: cells[i] if i < len(cells) else '' for i, h in enumerate(headers) if h in FIELDS}
-            rows.extend((location['rowStart'] + i, row) for i in range(repeat))
+                raise ValueError(f'Unexpected repeated rows in {sheet}')
+            target_rows, columns = sheet_fields[sheet]
+            row = {h: cells[i] if i < len(cells) else '' for i, h in enumerate(headers) if h in columns}
+            target_rows.extend((location['rowStart'] + i, row) for i in range(repeat))
     m.ods.inspect(args.ods, on_row_location=collect)
     if not rows:
         raise ValueError('Recibos sheet is empty or missing')
     with open(args.ods, 'rb') as source:
         source_hash = hashlib.file_digest(source, 'sha256').hexdigest()
     contracts = json.loads(Path(args.contracts_plan).read_text())
-    plan = prepare_history(rows, contracts, source_hash)
+    plan = prepare_history(rows, contracts, source_hash, movements, owner_entries)
     plan['inputFile'] = Path(args.ods).name
     plan['preparedAt'] = datetime.now(timezone.utc).isoformat()
     plan['scriptSha256'] = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()

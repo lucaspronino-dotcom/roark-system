@@ -53,12 +53,50 @@ class HistoryTests(unittest.TestCase):
         self.row['Anulado'] = 'VERDADERO'
         self.assertTrue(self.prepare()['receipts'][0]['snapshot']['cancelled'])
 
+    def test_payment_details_use_internal_receipt_id_and_contract(self):
+        movement = {'Recibonro': '42', 'Contrato': '7', 'Movimiento': 'Alquiler cuota 1',
+                    'Fecha': '4/11/2026', 'ProximoVencimiento': '10/11/2026',
+                    'Ingreso': '1.200,50', 'Egreso': '0,00'}
+        plan = h.prepare_history([(2, self.row)], self.plan, 'a' * 64, [
+            (3, dict(movement, Contrato='8')), (4, dict(movement, Recibonro='123')),
+            (5, movement), (6, dict(movement, Movimiento='Expensas', ProximoVencimiento='')),
+        ])
+        details = plan['receipts'][0]['snapshot']['paymentDetails']
+        self.assertEqual(details, [
+            dict(sourceRow=5, description='Alquiler cuota 1', date='4/11/2026',
+                 dueDate='10/11/2026', income='1.200,50', expense='0,00'),
+            dict(sourceRow=6, description='Expensas', date='4/11/2026',
+                 dueDate=None, income='1.200,50', expense='0,00'),
+        ])
+
     def test_unlinked_and_owner_receipts_are_reported(self):
         result = self.prepare([(2, dict(self.row, Contrato='unknown')),
                                (3, dict(self.row, **{'Id Recibo': ''}))])
         self.assertEqual(result['receipts'], [])
         self.assertEqual([r['reason'] for r in result['skipped']],
                          ['contract-not-imported', 'not-tenant-receipt'])
+
+    def test_auxiliary_deduction_reconciles_and_preserves_ambiguous_descriptions(self):
+        auxiliary = dict(self.row, **{'IdClave': '41', 'Id Recibo': '',
+                                      'MontoPagadoA': '1.245,50', 'MontoPagadoB': '-45,00'})
+        owner = {'IdClave': '43', 'Fecha Alta': '4/11/2026', 'Propietario': '8'}
+        movement = {'Recibonro': '43', 'Contrato': '7'}
+        concept = {'IdRecibo': '43', 'Propietario': '8', 'FechaAbonado': '4/11/2026',
+                   'Detalle': 'Propiedad - Honorarios: artículos de pintura',
+                   'Ingreso': '0,00', 'Egreso': '0,00'}
+        def prepare(entries):
+            return h.prepare_history([(2, auxiliary), (3, self.row), (4, owner)], self.plan,
+                                     'a' * 64, [(6, movement)], entries)['receipts'][0]
+
+        receipt = prepare([(9, concept)])
+        self.assertEqual(receipt['total'], 1200.5)
+        self.assertEqual(receipt['snapshot']['paymentDeduction']['amount'], '-45.00')
+        self.assertEqual(receipt['snapshot']['paymentDeduction']['candidates'],
+                         [dict(sourceRow=9, description='artículos de pintura')])
+        other = dict(concept, Detalle='Propiedad - Honorarios: depósito')
+        self.assertEqual(len(prepare([(9, concept), (10, other)])['snapshot']['paymentDeduction']['candidates']), 2)
+        auxiliary['MontoPagadoA'] = '500'
+        self.assertNotIn('paymentDeduction', prepare([(9, concept)])['snapshot'])
 
     def test_rejects_duplicate_identity_number_and_wrong_source(self):
         for second in [self.row, dict(self.row, IdClave='43')]:

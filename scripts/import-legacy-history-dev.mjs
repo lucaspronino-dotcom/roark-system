@@ -1,4 +1,4 @@
-// Additive import into receipts. Existing receipts are never overwritten.
+// Add receipts or explicitly fill missing movement details from the same source.
 import assert from 'node:assert/strict'
 import { readFileSync, realpathSync } from 'node:fs'
 import { resolve, sep } from 'node:path'
@@ -8,8 +8,10 @@ import { isDeepStrictEqual } from 'node:util'
 const { PrismaClient } = createRequire(new URL('../apps/api/package.json', import.meta.url))('@prisma/client')
 const args = process.argv.slice(2)
 const apply = args.includes('--apply'), rollback = args.includes('--rollback'), verify = args.includes('--verify')
+const backfillDetails = args.includes('--backfill-payment-details')
 if (rollback && !apply) throw new Error('--rollback requires --apply')
 if (verify && apply) throw new Error('--verify is read-only')
+if (verify && backfillDetails) throw new Error('Verify the enriched plan without --backfill-payment-details')
 const path = realpathSync(args[0])
 assert.ok(path.startsWith(resolve(fileURLToPath(new URL('../private', import.meta.url))) + sep), 'Plan must stay in private/')
 const plan = JSON.parse(readFileSync(path, 'utf8'))
@@ -37,6 +39,26 @@ for (const row of plan.receipts) {
   assert.equal(row.snapshot.original?.IdClave, row.snapshot.sourceId)
   assert.equal(Number(row.snapshot.original?.['Id Recibo']), row.number)
   assert.ok(Array.isArray(row.snapshot.reviewReasons))
+  const deduction = row.snapshot.paymentDeduction
+  if (deduction !== undefined) {
+    assert.match(deduction.amount, /^-\d+\.\d{2}$/)
+    assert.match(deduction.auxiliaryId, /^\d+$/)
+    assert.ok(Number.isInteger(deduction.auxiliaryRow) && deduction.auxiliaryRow > 1)
+    assert.ok(Array.isArray(deduction.candidates))
+    for (const candidate of deduction.candidates) {
+      assert.ok(Number.isInteger(candidate.sourceRow) && candidate.sourceRow > 1)
+      assert.ok(typeof candidate.description === 'string' && candidate.description.trim())
+    }
+  }
+  if (row.snapshot.paymentDetails !== undefined) {
+    assert.ok(Array.isArray(row.snapshot.paymentDetails) && row.snapshot.paymentDetails.length)
+    for (const detail of row.snapshot.paymentDetails) {
+      assert.ok(Number.isInteger(detail.sourceRow) && detail.sourceRow > 1)
+      for (const key of ['description', 'date', 'dueDate', 'income', 'expense']) {
+        assert.ok(detail[key] === null || typeof detail[key] === 'string')
+      }
+    }
+  }
 }
 function assertSame(actual, expected) {
   for (const field of fields) {
@@ -61,14 +83,29 @@ try {
     const byNumber = new Map(existing.map(row => [row.number, row]))
     const byExistingId = new Map(existing.map(row => [row.id, row]))
     const pending = []
+    const detailsToFill = []
     for (const row of plan.receipts) {
       const saved = byNumber.get(row.number) ?? byExistingId.get(row.id)
-      if (saved) assertSame(saved, row)
-      else pending.push(row)
+      if (!saved) {
+        if (backfillDetails) throw new Error('Backfill requires existing receipts')
+        pending.push(row)
+        continue
+      }
+      if (backfillDetails && saved.snapshot?.paymentDetails === undefined && row.snapshot.paymentDetails) {
+        const snapshot = { ...row.snapshot }
+        delete snapshot.paymentDetails
+        assertSame(saved, { ...row, snapshot })
+        detailsToFill.push(row)
+      } else {
+        assertSame(saved, row)
+      }
     }
     if (verify && pending.length) throw new Error('History verification found missing receipts')
-    if (apply && pending.length) {
-      await tx.receipt.createMany({ data: pending })
+    if (apply && (pending.length || detailsToFill.length)) {
+      if (pending.length) await tx.receipt.createMany({ data: pending })
+      for (const row of detailsToFill) {
+        await tx.receipt.update({ where: { id: row.id }, data: { snapshot: row.snapshot } })
+      }
       const stored = await tx.receipt.findMany({ where: { id: { in: [...seenIds] } } })
       const byStoredId = new Map(stored.map(row => [row.id, row]))
       for (const row of plan.receipts) {
@@ -78,7 +115,9 @@ try {
     }
     return { database: db.name, applied: apply, verified: verify || apply,
       receipts: plan.receipts.length, existing: existing.length, toCreate: pending.length,
-      created: apply ? pending.length : 0, reviewCount: plan.receipts.filter(row => row.snapshot.reviewReasons.length).length }
+      created: apply ? pending.length : 0, detailsToFill: detailsToFill.length,
+      detailsFilled: apply ? detailsToFill.length : 0,
+      reviewCount: plan.receipts.filter(row => row.snapshot.reviewReasons.length).length }
   }
   const result = await prisma.$transaction(async tx => {
     if (apply) await tx.$executeRawUnsafe('LOCK TABLE contracts, receipts IN EXCLUSIVE MODE')
@@ -88,7 +127,7 @@ try {
   }, { timeout: 120000, isolationLevel: 'Serializable' })
   console.log(JSON.stringify(result, null, 2))
 } catch (error) {
-  if (error.validationResult) console.log(JSON.stringify({ ...error.validationResult, applied: false, created: 0, rollbackVerified: true }, null, 2))
+  if (error.validationResult) console.log(JSON.stringify({ ...error.validationResult, applied: false, created: 0, detailsFilled: 0, rollbackVerified: true }, null, 2))
   else {
     console.error(error.code ? `History import failed (${error.code}); transaction rolled back` : error.message)
     process.exitCode = 1

@@ -56,3 +56,32 @@ test('el PDF histórico indica revisión y conserva texto extenso sin usar el co
   const xref = Number(pdf.match(/startxref\n(\d+)/)[1])
   assert.equal(pdf.slice(xref, xref + 4), 'xref')
 })
+
+test('el detalle histórico muestra los movimientos y distingue su fecha del vencimiento', async () => {
+  const pdf = await createLegacyReceiptPdf({ receipt: '42', snapshot: { paymentDetails: [
+    { sourceRow: 10, description: 'Alquiler cuota 1', dueDate: '10/11/2026',
+      date: '4/11/2026', income: '1.200,50', expense: '0,00' },
+    { sourceRow: 11, description: 'Expensas', dueDate: null, date: '5/11/2026' },
+  ] } }).text()
+  assert.match(pdf, /Descripcion: Alquiler cuota 1/)
+  assert.match(pdf, /Vencimiento: 10\/11\/2026 \| Fecha de movimiento: 4\/11\/2026/)
+  assert.match(pdf, /Ingreso: 1\.200,50 \| Egreso: 0,00/)
+  assert.match(pdf, /Vencimiento: No informado \| Fecha de movimiento: 5\/11\/2026/)
+})
+
+test('un descuento ambiguo muestra el importe en la primera página sin asignar descripciones', async () => {
+  const receipt = { snapshot: { original: { Total: '388.000,00' }, paymentDeduction: {
+    amount: '-47000.00', auxiliaryRow: 10, auxiliaryId: '22',
+    candidates: [{ sourceRow: 30, description: 'Pintura' }, { sourceRow: 31, description: 'Depósito' }],
+  } } }
+  const lines = legacyReceiptLines(receipt)
+  assert.ok(lines.includes('Descuento sin descripción identificada: -47.000,00 | Vencimiento: No informado'))
+  assert.ok(lines.every(line => !/Pintura|Depósito/.test(line)))
+  const pdf = await createLegacyReceiptPdf(receipt).text()
+  const firstPage = pdf.split('endstream')[0]
+  assert.ok(firstPage.includes('Importe antes del descuento'))
+  assert.ok(firstPage.includes('435.000,00'))
+  assert.ok(firstPage.includes('-47.000,00'))
+  assert.ok(firstPage.includes('388.000,00'))
+  assert.ok(firstPage.includes('identificada'))
+})

@@ -9,7 +9,9 @@ recibo de inquilino. Las exclusiones quedan enumeradas en el plan privado.
 El importador agrega recibos únicamente en `db_roark_dev`, sin reemplazar contratos
 ni recibos existentes. Compara hash e identidad del contrato, rechaza conflictos de
 número o identidad y verifica cada campo tras insertar. Una reejecución idéntica
-no modifica datos. No admite actualizar históricos existentes.
+no modifica datos. La opción explícita `--backfill-payment-details` agrega el
+desglose faltante a recibos ya importados, previa comparación de todos sus demás
+campos con el plan generado desde el mismo ODS.
 
 ## Resultado en desarrollo
 
@@ -33,6 +35,18 @@ no se generó un respaldo nuevo de desarrollo.
   ausentes dicen «No informado». El propietario no se toma del contrato actual
   cuando falta en el snapshot. Las páginas siguientes conservan el detalle de
   los campos originales, incluyendo notas extensas e incidencias de revisión.
+- El apartado «Detalle de pagos» muestra las filas de `Movimientos`, vinculadas
+  por `Recibonro = Recibos.IdClave` y por contrato. Incluye descripción, vencimiento,
+  fecha de movimiento, ingreso y egreso de cada fila. En el v3, `Detalles_de_Pago`
+  está vacía y el vencimiento de los movimientos vinculados figura sin informar.
+- Los descuentos se recuperan del recibo auxiliar inmediato anterior cuando
+  corresponde a la misma fecha y contrato y la suma de `MontoPagadoA` y
+  `MontoPagadoB` cuadra con ambos totales. Para asignar el concepto, se cruza
+  la liquidación inmediata posterior por fecha, propietario y vínculo al
+  contrato en `Movimientos`. Se usa la descripción si queda un solo concepto
+  no monetizado después de excluir el alquiler. Con varias descripciones o sin
+  coincidencia, el importe queda como pendiente de identificar. Se conservan
+  las referencias de origen y los totales del comprobante.
 - La plantilla compartida está en `apps/web/src/lib/settlementPdf.js`; la adaptación
   histórica en `legacyReceiptPdf.js`. Generar la vista no modifica el recibo en la base.
 - Los PDFs originales existentes se abren tal como están, sin regenerarlos.
@@ -54,6 +68,11 @@ docker compose -f docker-compose.dev.yml exec -T api node scripts/import-legacy-
 
 Sin opciones simula; `--apply --rollback` prueba la escritura completa y la revierte;
 `--verify` solo compara. Datos e informes permanecen en `private/`.
+
+Para completar el detalle de recibos existentes, regenerar el plan en una carpeta
+nueva usando el mismo ODS. Ejecutar primero con `--backfill-payment-details --apply
+--rollback`, después con `--backfill-payment-details --apply` y finalmente con
+`--verify` sobre el plan enriquecido.
 
 ## Pruebas
 
