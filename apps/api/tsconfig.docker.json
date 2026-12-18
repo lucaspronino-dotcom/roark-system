@@ -1,0 +1,7 @@
+{
+  "extends": "./tsconfig.build.json",
+  "compilerOptions": {
+    "outDir": "./.cache/dist"
+  },
+  "exclude": ["node_modules", "dist", ".cache", "test", "**/*spec.ts"]
+}
