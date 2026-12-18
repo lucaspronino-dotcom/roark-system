@@ -9,6 +9,10 @@ import {
 import { PropertyOwnerDto } from "./create-property.dto"
 
 export class UpdatePropertyDto {
+  @IsOptional()
+  @IsString()
+  propertyTaxNumber?: string
+
   @IsString()
   @IsOptional()
   folder?: string

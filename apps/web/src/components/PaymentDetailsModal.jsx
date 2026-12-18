@@ -394,7 +394,7 @@ function formatCurrency(value) {
   return new Intl.NumberFormat("es-AR", {
     currency: "ARS",
     maximumFractionDigits: 2,
-    minimumFractionDigits: 2,
+    minimumFractionDigits: 0,
     style: "currency",
   }).format(Number(value || 0))
 }

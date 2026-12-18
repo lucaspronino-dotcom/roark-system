@@ -1,7 +1,9 @@
+import { roundSettlementAmount } from "@/lib/settlementMoney"
+import { parseSupplyPercentage, serviceCategory, serviceLabels, supplies } from "@/lib/monthlyServices"
 import { validateConceptSchedule } from "@/lib/regularConcepts"
 import {
   ArrowLeft,
-  BookOpen,
+  Plus,
   CalendarDays,
   Save,
   Trash2,
@@ -18,14 +20,6 @@ import {
 } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table"
 
 const months = [
   "Ene",
@@ -43,7 +37,10 @@ const months = [
 ]
 
 function ExtraConcepts({
+  contractEnd,
   concepts,
+  supplyNumbers,
+  supplyPercentages,
   onAddToAccount,
   onConceptsChange,
   onRemoveFromAccount,
@@ -64,7 +61,7 @@ function ExtraConcepts({
 
   function handleConfirm() {
     const cleanDescription = description.trim()
-    const numericAmount = Number(amount)
+    const numericAmount = roundSettlementAmount(Number(amount))
 
     if (!cleanDescription) {
       setError(t("extraConcepts.validation.descriptionRequired"))
@@ -96,181 +93,161 @@ function ExtraConcepts({
     setOwnerEffect("none")
   }
 
-  function removeConcept(index) {
+  async function removeConcept(index) {
     const conceptToRemove = visibleConcepts[index]
 
-    setConcepts((currentConcepts) =>
-      currentConcepts.filter((_, conceptIndex) => conceptIndex !== index),
-    )
+    try {
+      await setConcepts(visibleConcepts.filter((_, conceptIndex) => conceptIndex !== index))
+    } catch {
+      setError(t("extraConcepts.regularModal.saveError"))
+      return
+    }
     onRemoveFromAccount?.(
       conceptToRemove?.accountDescription ?? conceptToRemove?.detail,
     )
   }
 
   return (
-    <div className="grid gap-6 lg:grid-cols-[minmax(420px,0.9fr)_minmax(520px,1.1fr)]">
-      <Card>
-        <CardHeader>
+    <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,0.9fr)_minmax(520px,1.1fr)]">
+      <Card className="min-w-0 self-start overflow-visible">
+        <CardHeader className="flex flex-wrap items-center justify-between gap-3 border-b">
           <CardTitle>{t("extraConcepts.regularList.title")}</CardTitle>
+          <Button
+            className="h-auto min-h-11 w-full max-w-full gap-2 px-4 py-2 text-sm font-semibold whitespace-normal shadow-sm hover:bg-primary/90 sm:w-auto"
+            onClick={() => setIsNewRegularConceptOpen(true)}
+          >
+            <Plus className="size-5" />
+            {t("extraConcepts.regular.add")}
+          </Button>
         </CardHeader>
-        <CardContent>
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead className="w-10" />
-                <TableHead>{t("extraConcepts.regularList.detail")}</TableHead>
-                <TableHead className="text-right">
-                  {t("extraConcepts.regularList.amount")}
-                </TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {visibleConcepts.map((concept, index) => (
-                <TableRow key={concept.id ?? `${concept.detail}-${index}`}>
-                  <TableCell>
+        <CardContent className="min-w-0">
+          <ul className="divide-y divide-border">
+            {visibleConcepts.map((concept, index) => {
+              const selected = concept.selectedMonths
+              const allMonths = !Array.isArray(selected) || months.every((_, i) => selected.includes(i + 1))
+              return (
+                <li
+                  key={concept.id ?? `${concept.detail}-${index}`}
+                  className="flex flex-wrap items-center gap-x-4 gap-y-2 py-4 first:pt-0 last:pb-0"
+                >
+                  <div className="flex min-w-0 flex-[1_1_13rem] items-center gap-2">
                     <Button
-                      aria-label={t("actions.delete")}
+                      type="button"
+                      aria-label={`${t("actions.delete")} ${concept.detail}`}
+                      className="shrink-0 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
                       onClick={() => removeConcept(index)}
                       size="icon-sm"
                       variant="ghost"
                     >
                       <Trash2 />
                     </Button>
-                  </TableCell>
-                  <TableCell>
-                    <Button
-                      className="h-auto justify-start px-0 underline"
-                      onClick={() => setSelectedConcept(concept)}
-                      size="xs"
-                      variant="link"
-                    >
-                      {concept.detail}
-                    </Button>
-                    {concept.startDate ? <p className="text-xs text-muted-foreground">{concept.startDate} — {concept.endDate || "Sin fin"}</p> : null}
-                    {Array.isArray(concept.selectedMonths) ? <p className="text-xs text-muted-foreground">{concept.selectedMonths.map(month => months[month - 1]).join(", ") || "Sin meses seleccionados"}</p> : null}
-                    {concept.importError ? <p className="text-xs text-destructive">No se aplica: {concept.importError}</p> : null}
-                  </TableCell>
-                  <TableCell className="text-right">{concept.amount}</TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+                    <div className="min-w-0 flex-1 space-y-1 [overflow-wrap:anywhere]">
+                      <button
+                        type="button"
+                        className="block max-w-full cursor-pointer text-left text-sm font-semibold leading-snug text-primary underline-offset-4 hover:underline focus-visible:outline-ring"
+                        onClick={() => setSelectedConcept(concept)}
+                      >
+                        {concept.detail}
+                      </button>
+                      <div className="space-y-0.5 text-xs leading-relaxed text-muted-foreground">
+                        {concept.startDate && <p>{concept.startDate} — {concept.endDate || t("extraConcepts.regularList.noEnd")}</p>}
+                        <p>{allMonths
+                          ? t("extraConcepts.regularList.allMonths")
+                          : selected.map(month => months[month - 1]).join(", ") || t("extraConcepts.regularList.noMonths")}</p>
+                      </div>
+                      {concept.importError && <p className="text-xs text-destructive">No se aplica: {concept.importError}</p>}
+                    </div>
+                  </div>
+                  <span className="ml-auto min-w-0 text-right text-sm font-semibold tabular-nums [overflow-wrap:anywhere]">
+                    {Number.isFinite(concept.numericAmount) ? formatCurrency(Math.abs(concept.numericAmount)) : concept.amount}
+                  </span>
+                </li>
+              )
+            })}
+          </ul>
         </CardContent>
       </Card>
 
-      <div className="space-y-6">
-        <Card>
-          <CardHeader>
-            <CardTitle>{t("extraConcepts.regular.title")}</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <Button
-              onClick={() => setIsNewRegularConceptOpen(true)}
-              variant="outline"
-            >
-              <BookOpen />
-              {t("extraConcepts.regular.add")}
-            </Button>
-          </CardContent>
-        </Card>
+      <Card className="self-start">
+        <CardHeader>
+          <CardTitle>{t("extraConcepts.single.title")}</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div className="grid gap-3 md:grid-cols-[160px_1fr_140px] md:items-end">
+            <Field
+              label={t("extraConcepts.single.date")}
+              onChange={(event) => setDate(event.target.value)}
+              value={date}
+            />
+            <Field
+              label={t("extraConcepts.single.description")}
+              onChange={(event) => setDescription(event.target.value)}
+              value={description}
+            />
+            <Field
+              inputMode="numeric"
+              label={t("extraConcepts.single.amount")}
+              min="0"
+              onChange={(event) => setAmount(event.target.value)}
+              step="1"
+              type="number"
+              value={amount}
+            />
+          </div>
 
-        <Card>
-          <CardHeader>
-            <CardTitle>{t("extraConcepts.single.title")}</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <div className="grid gap-3 md:grid-cols-[160px_1fr_140px] md:items-end">
-              <Field
-                label={t("extraConcepts.single.date")}
-                onChange={(event) => setDate(event.target.value)}
-                value={date}
-              />
-              <Field
-                label={t("extraConcepts.single.description")}
-                onChange={(event) => setDescription(event.target.value)}
-                value={description}
-              />
-              <Field
-                inputMode="numeric"
-                label={t("extraConcepts.single.amount")}
-                min="0"
-                onChange={(event) => setAmount(event.target.value)}
-                step="1"
-                type="number"
-                value={amount}
-              />
-            </div>
+          <EffectPanel title={t("extraConcepts.tenant.title")}>
+            <RadioOption
+              checked={tenantEffect === "none"}
+              label={t("extraConcepts.effects.noEffect")}
+              name="tenant-effect"
+              onChange={() => setTenantEffect("none")}
+            />
+            <RadioOption
+              checked={tenantEffect === "addToPayment"}
+              label={t("extraConcepts.effects.addToPayment")}
+              name="tenant-effect"
+              onChange={() => setTenantEffect("addToPayment")}
+            />
+            <RadioOption
+              checked={tenantEffect === "discountPayment"}
+              label={t("extraConcepts.effects.discountPayment")}
+              name="tenant-effect"
+              onChange={() => setTenantEffect("discountPayment")}
+            />
+          </EffectPanel>
 
-            <EffectPanel title={t("extraConcepts.tenant.title")}>
-              <RadioOption
-                checked={tenantEffect === "none"}
-                label={t("extraConcepts.effects.noEffect")}
-                name="tenant-effect"
-                onChange={() => setTenantEffect("none")}
-              />
-              <RadioOption
-                checked={tenantEffect === "addToPayment"}
-                label={t("extraConcepts.effects.addToPayment")}
-                name="tenant-effect"
-                onChange={() => setTenantEffect("addToPayment")}
-              />
-              <RadioOption
-                checked={tenantEffect === "discountPayment"}
-                label={t("extraConcepts.effects.discountPayment")}
-                name="tenant-effect"
-                onChange={() => setTenantEffect("discountPayment")}
-              />
-            </EffectPanel>
+          <EffectPanel title={t("extraConcepts.owner.title")}>
+            <RadioOption checked={ownerEffect === "none"} onChange={() => setOwnerEffect("none")} label={t("extraConcepts.effects.noEffect")} name="owner-effect" />
+            <RadioOption checked={ownerEffect === "addToOwner"} onChange={() => setOwnerEffect("addToOwner")} label={t("extraConcepts.effects.addToOwner")} name="owner-effect" />
+            <RadioOption checked={ownerEffect === "discountOwner"} onChange={() => setOwnerEffect("discountOwner")} label={t("extraConcepts.effects.discountOwner")} name="owner-effect" />
+          </EffectPanel>
 
-            <EffectPanel title={t("extraConcepts.owner.title")}>
-              <RadioOption checked={ownerEffect === "none"} onChange={() => setOwnerEffect("none")} label={t("extraConcepts.effects.noEffect")} name="owner-effect" />
-              <RadioOption checked={ownerEffect === "addToOwner"} onChange={() => setOwnerEffect("addToOwner")} label={t("extraConcepts.effects.addToOwner")} name="owner-effect" />
-              <RadioOption checked={ownerEffect === "discountOwner"} onChange={() => setOwnerEffect("discountOwner")} label={t("extraConcepts.effects.discountOwner")} name="owner-effect" />
-            </EffectPanel>
+          {error ? <p className="text-sm text-destructive">{error}</p> : null}
 
-            {error ? <p className="text-sm text-destructive">{error}</p> : null}
+          <Button className="ml-auto flex" onClick={handleConfirm}>
+            <Save />
+            {t("extraConcepts.single.confirm")}
+          </Button>
+        </CardContent>
+      </Card>
 
-            <Button onClick={handleConfirm}>
-              <Save />
-              {t("extraConcepts.single.confirm")}
-            </Button>
-          </CardContent>
-        </Card>
-      </div>
-
-      {selectedConcept ? (
+      {selectedConcept || isNewRegularConceptOpen ? (
         <RegularConceptModal
+          contractEnd={contractEnd}
           concept={selectedConcept}
-          onClose={() => setSelectedConcept(null)}
-          onSave={(updated) => {
-            setConcepts(current => current.map(item => item === selectedConcept ? updated : item))
+          supplyNumbers={supplyNumbers}
+          supplyPercentages={supplyPercentages}
+          onClose={() => {
             setSelectedConcept(null)
-          }}
-          onDelete={() => {
-            const conceptIndex = visibleConcepts.findIndex(
-              (concept) => concept === selectedConcept,
-            )
-
-            if (conceptIndex >= 0) {
-              removeConcept(conceptIndex)
-            }
-
-            setSelectedConcept(null)
-          }}
-        />
-      ) : null}
-
-      {isNewRegularConceptOpen ? (
-        <RegularConceptModal
-          onClose={() => setIsNewRegularConceptOpen(false)}
-          onSave={(concept, accountItem) => {
-            setConcepts((currentConcepts) => [...currentConcepts, concept])
-
-            if (accountItem) {
-              onAddToAccount?.(accountItem)
-            }
-
             setIsNewRegularConceptOpen(false)
+          }}
+          onSave={(updated, changes) => setConcepts(selectedConcept
+            ? visibleConcepts.map(item => item === selectedConcept ? updated : item)
+            : [...visibleConcepts, updated], changes)}
+          onDelete={() => {
+            const index = visibleConcepts.indexOf(selectedConcept)
+            if (index >= 0) removeConcept(index)
+            setSelectedConcept(null)
           }}
         />
       ) : null}
@@ -278,19 +255,36 @@ function ExtraConcepts({
   )
 }
 
-function RegularConceptModal({ concept, onClose, onDelete, onSave }) {
+function RegularConceptModal({ concept, contractEnd, supplyNumbers = {}, supplyPercentages = {}, onClose, onDelete, onSave }) {
   const { t } = useTranslation()
   const isEditing = Boolean(concept)
-  const currentDate = new Intl.DateTimeFormat("es-AR").format(new Date())
+  const [category, setCategory] = useState(concept?.serviceCategory === null ? "none" : concept?.serviceCategory ?? "")
   const [conceptName, setConceptName] = useState(concept?.detail ?? "")
-  const [conceptAmount, setConceptAmount] = useState(concept?.numericAmount !== undefined ? String(Math.abs(concept.numericAmount)).replace(".", ",") : concept?.amount ?? "")
+  const [conceptAmount, setConceptAmount] = useState(concept?.numericAmount !== undefined ? String(roundSettlementAmount(Math.abs(concept.numericAmount))) : concept?.amount ?? "")
   const [tenantEffect, setTenantEffect] = useState(concept?.tenantEffect ?? (concept?.numericAmount < 0 ? "discountPayment" : "addToPayment"))
   const [ownerEffect, setOwnerEffect] = useState(concept?.ownerEffect ?? (concept?.numericAmount < 0 ? "discountOwner" : "addToOwner"))
-  const [startDate, setStartDate] = useState(concept?.startDate ?? currentDate)
-  const [endDate, setEndDate] = useState(concept?.endDate ?? "")
+  const [startDate, setStartDate] = useState(() => {
+    const date = new Date()
+    if (!isEditing) date.setDate(1)
+    return concept?.startDate ?? new Intl.DateTimeFormat("es-AR").format(date)
+  })
+  const [endDate, setEndDate] = useState((isEditing ? concept.endDate : contractEnd) ?? "")
   const [monthMode, setMonthMode] = useState(concept?.selectedMonths?.length < 12 ? "custom" : "all")
   const [selectedMonths, setSelectedMonths] = useState(concept?.selectedMonths ? concept.selectedMonths.map(month => months[month - 1]) : months)
   const [error, setError] = useState("")
+
+  const [saving, setSaving] = useState(false)
+  const [drafts, setDrafts] = useState({})
+  const service = serviceCategory({ detail: conceptName, serviceCategory: category === "none" ? null : category || undefined })
+  const hasSupply = supplies.includes(service)
+  const initialNumber = supplyNumbers[service] ?? ""
+  const initialPercentage = supplyPercentages[service] ?? 100
+  const number = drafts[service]?.number ?? initialNumber
+  const percentage = drafts[service]?.percentage ?? initialPercentage
+
+  function editSupply(key, value) {
+    setDrafts(current => ({ ...current, [service]: { ...current[service], [key]: value } }))
+  }
 
   function toggleMonth(month) {
     setSelectedMonths((currentMonths) => {
@@ -309,9 +303,9 @@ function RegularConceptModal({ concept, onClose, onDelete, onSave }) {
     setSelectedMonths(months)
   }
 
-  function handleSave() {
+  async function handleSave() {
     const cleanConceptName = conceptName.trim()
-    const numericAmount = getNumericAmount(conceptAmount)
+    const numericAmount = roundSettlementAmount(getNumericAmount(conceptAmount))
 
     if (!cleanConceptName) {
       setError(t("extraConcepts.validation.descriptionRequired"))
@@ -325,19 +319,42 @@ function RegularConceptModal({ concept, onClose, onDelete, onSave }) {
 
     const scheduleError = validateConceptSchedule({ startDate, endDate })
     if (scheduleError) { setError(scheduleError); return }
-    onSave?.({
-      ...concept,
-      importError: undefined,
-      amount: formatCurrency(numericAmount),
-      detail: cleanConceptName,
-      numericAmount,
-      tenantEffect,
-      ownerEffect,
-      startDate,
-      endDate,
-      selectedMonths: selectedMonths.map(month => months.indexOf(month) + 1),
-    })
-    onClose()
+    const changes = {}
+    if (hasSupply) {
+      const value = parseSupplyPercentage(percentage)
+      if (!Number.isFinite(value)) {
+        setError(t("contractRecord.invalidPercentage"))
+        return
+      }
+      if (value !== initialPercentage) {
+        const message = t("contractRecord.confirmPercentage") + "\n" +
+          t(`contractRecord.fields.supply.${service}`) + " " + initialPercentage + "% → " + value + "%"
+        if (!window.confirm(message)) return
+        changes.supplyPercentages = { [service]: value }
+      }
+      if (number.trim() !== initialNumber) changes.supplyNumbers = { [service]: number.trim() }
+    }
+    setSaving(true)
+    try {
+      await onSave({
+        ...concept,
+        id: concept?.id ?? `regular:${crypto.getRandomValues(new Uint32Array(4)).join("-")}`,
+        serviceCategory: category === "none" ? null : category || undefined,
+        importError: undefined,
+        amount: formatCurrency(numericAmount),
+        detail: cleanConceptName,
+        numericAmount,
+        tenantEffect,
+        ownerEffect,
+        startDate,
+        endDate,
+        selectedMonths: selectedMonths.map(month => months.indexOf(month) + 1),
+      }, changes)
+      onClose()
+    } catch {
+      setSaving(false)
+      setError(t("extraConcepts.regularModal.saveError"))
+    }
   }
 
   return (
@@ -346,7 +363,7 @@ function RegularConceptModal({ concept, onClose, onDelete, onSave }) {
         <CardHeader className="border-b">
           <div className="flex items-center justify-between gap-4">
             <CardTitle>{t("extraConcepts.regularModal.windowTitle")}</CardTitle>
-            <Button onClick={onClose} size="sm" variant="ghost">
+            <Button disabled={saving} onClick={onClose} size="sm" variant="ghost">
               {t("actions.close")}
             </Button>
           </div>
@@ -365,6 +382,35 @@ function RegularConceptModal({ concept, onClose, onDelete, onSave }) {
               />
             </Field>
 
+            {isEditing && (
+              <Field label="Categoría de servicio">
+                <select className="h-9 w-full rounded-md border border-input bg-background px-2" value={category} onChange={event => setCategory(event.target.value)}>
+                  <option value="">Automática{serviceCategory({ detail: conceptName }) ? ` · ${serviceLabels[serviceCategory({ detail: conceptName })]}` : ""}</option>
+                  <option value="none">Sin categoría</option>
+                  {Object.entries(serviceLabels).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+                </select>
+              </Field>
+            )}
+            {hasSupply && (
+              <div className="grid gap-3 rounded-md border bg-muted/30 p-3 sm:grid-cols-2">
+                <Field label={t(`contractRecord.fields.supply.${service}`)}>
+                  <Input
+                    aria-label={t(`contractRecord.fields.supply.${service}`)}
+                    inputMode="numeric"
+                    value={number}
+                    onChange={event => editSupply("number", event.target.value)}
+                  />
+                </Field>
+                <Field label={t("contractRecord.fields.percentage")}>
+                  <Input
+                    aria-label={t("contractRecord.fields.percentage")}
+                    inputMode="decimal"
+                    value={percentage}
+                    onChange={event => editSupply("percentage", event.target.value)}
+                  />
+                </Field>
+              </div>
+            )}
             <Field label={t("extraConcepts.regularModal.amount")}>
               <Input
                 inputMode="numeric"
@@ -469,12 +515,12 @@ function RegularConceptModal({ concept, onClose, onDelete, onSave }) {
 
           <div className="flex justify-end gap-2 border-t pt-4">
             {isEditing ? (
-              <Button onClick={onDelete} variant="outline">
+              <Button disabled={saving} onClick={onDelete} variant="outline">
                 <Trash2 />
                 {t("actions.delete")}
               </Button>
             ) : null}
-            <Button onClick={handleSave}>
+            <Button disabled={saving} onClick={handleSave}>
               <Save />
               {isEditing
                 ? t("extraConcepts.regularModal.saveAndExit")
@@ -643,13 +689,13 @@ function getNumericAmount(value) {
 }
 
 function formatMoneyInput(value) {
-  const digits = String(value ?? "").replace(/\D/g, "")
+  const digits = String(value ?? "").split(",")[0].replace(/\D/g, "")
 
   if (!digits) {
     return ""
   }
 
-  return formatCurrency(Number(digits))
+  return formatCurrency(getNumericAmount(value))
 }
 
 function formatCurrency(value) {

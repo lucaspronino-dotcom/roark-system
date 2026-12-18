@@ -69,6 +69,8 @@ erDiagram
     }
 
     properties {
+        string propertyTaxNumber
+        jsonb supplyNumbers
         uuid id PK
         string folder
         string address
@@ -240,3 +242,18 @@ No son usados por los compose actuales. Se pueden borrar manualmente cuando conf
 
 Consultar [el relevamiento de BB_DD.ods](legacy-migration.md) para el inventario,
 el mapeo inicial y las decisiones pendientes antes de importar datos reales.
+
+## Suministros de la propiedad
+
+La migración `20261217000000_property_supplies` copia a `properties.supplyNumbers`
+el último número no vacío por propiedad y servicio según la actualización del
+contrato. Conserva los valores antiguos en los contratos. Los números son
+textos y admiten ceros iniciales y repeticiones entre propiedades. Antes de
+usar la nueva API en producción, aplicar la migración con `prisma migrate deploy`.
+
+## Partida inmobiliaria
+
+La migración `20261217010000_property_tax_number` agrega una columna de texto
+opcional a las propiedades. Conserva los ceros iniciales y los separadores.
+En producción aplicar la migración con `prisma migrate deploy` antes de usar
+la nueva API.

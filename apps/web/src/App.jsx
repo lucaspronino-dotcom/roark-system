@@ -1,14 +1,17 @@
-import { useEffect, useState } from "react"
+import { lazy, Suspense, useEffect, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { Moon, Palette, Sun } from "lucide-react"
 
 import { ContractRecord } from "@/components/ContractRecord"
 import { ContractsTable } from "@/components/ContractsTable"
-import { RentSettlement } from "@/components/RentSettlement"
 import { PropertyDetail } from "@/components/PropertyDetail"
 import { Label } from "@/components/ui/label"
 import { i18nOptions } from "@/i18n"
 import { getContracts } from "@/services/contractsService"
+
+const MonthlySettlements = lazy(() => import("@/components/MonthlySettlements"))
+
+const RentSettlement = lazy(() => import("@/components/RentSettlement").then(module => ({ default: module.RentSettlement })))
 
 const themeFamilyOptions = ["default", "claudePlus", "deSwissDesign"]
 const colorModeOptions = ["light", "dark"]
@@ -99,7 +102,7 @@ function App() {
 
   return (
     <main className="min-h-screen bg-muted/40 p-8 pb-16 text-foreground">
-      <div className="mx-auto w-full max-w-6xl">
+      <div className={`mx-auto w-full ${view.name === "monthly" ? "" : "max-w-6xl"}`}>
         <div className="mb-4 flex justify-end gap-4">
           <div className="flex items-center gap-2">
             <Label htmlFor="locale">{t("language.label")}</Label>
@@ -167,11 +170,24 @@ function App() {
             onSaved={refreshContracts}
           />
         ) : null}
+        {view.name === "monthly" ? (
+          <Suspense fallback={<p role="status" className="text-sm text-muted-foreground">Cargando liquidador…</p>}>
+            <MonthlySettlements onBack={() => {
+              setView({ name: "contracts" })
+              refreshContracts()
+            }} />
+          </Suspense>
+        ) : null}
         {view.name === "rentSettlement" ? (
-          <RentSettlement
-            contract={view.contract}
-            onBack={() => setView({ name: "contracts" })}
-          />
+          <Suspense fallback={<p role="status" className="text-sm text-muted-foreground">Cargando estado de cuenta…</p>}>
+            <RentSettlement
+              contract={view.contract}
+              onBack={() => {
+                setView({ name: "contracts" })
+                refreshContracts()
+              }}
+            />
+          </Suspense>
         ) : null}
         {view.name === "contracts" ? (
           <ContractsTable
@@ -179,6 +195,7 @@ function App() {
             error={contractsState.error}
             isLoading={contractsState.isLoading}
             onContractsChanged={refreshContracts}
+            onOpenMonthlySettlements={() => setView({ name: "monthly" })}
             onOpenContract={(contract) => setView({ name: "contract", contract })}
             onOpenProperty={(property) => setView({ name: "property", property })}
             onOpenRentSettlement={(contract) =>

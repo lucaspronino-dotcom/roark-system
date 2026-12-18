@@ -1,3 +1,4 @@
+import { contractEndStatus } from "@/lib/contractDates"
 import { BookOpen, CalendarDays, Folder, MapPin } from "lucide-react"
 import { useTranslation } from "react-i18next"
 
@@ -8,6 +9,8 @@ import { cn } from "@/lib/utils"
 function ResponsiveContractCard({ actions, contract }) {
   const { t } = useTranslation()
   const expired = contract.status === "Vencido"
+  const endStatus = contractEndStatus(contract.end, new Date(), contract.settings?.termination?.date)
+  const highlightEnd = expired || endStatus === "terminated"
   const folderLabel = `#${String(contract.folder).replace(/^#/, "")}`
 
   return (
@@ -20,8 +23,8 @@ function ResponsiveContractCard({ actions, contract }) {
           onClick={actions.openContract}
         />
         <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
-          <ContractStatusBadge expired={expired} />
-          <EndDateBadge date={contract.end} expired={expired} />
+          <ContractStatusBadge expired={expired} endStatus={endStatus} />
+          <EndDateBadge date={contract.end} highlight={highlightEnd} />
         </div>
       </div>
 
@@ -54,12 +57,12 @@ function ResponsiveContractCard({ actions, contract }) {
   )
 }
 
-function EndDateBadge({ date, expired }) {
+function EndDateBadge({ date, highlight }) {
   return (
     <span
       className={cn(
         "inline-flex h-6 items-center gap-1.5 rounded-md border border-border/70 bg-muted/55 px-2 text-xs font-medium text-muted-foreground",
-        expired && "border-destructive/25 bg-destructive/10 text-destructive",
+        highlight && "border-destructive/25 bg-destructive/10 text-destructive",
       )}
     >
       <CalendarDays aria-hidden="true" className="size-3.5" />

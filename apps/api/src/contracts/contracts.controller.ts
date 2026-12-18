@@ -1,3 +1,4 @@
+import { getRentIndices } from "./rent-indices"
 import { Body, Controller, Delete, Get, Param, Patch, Post } from "@nestjs/common"
 
 import { ContractsService } from "./contracts.service"
@@ -11,6 +12,21 @@ export class ContractsController {
   @Get()
   findAll() {
     return this.contractsService.findAll()
+  }
+
+  @Get("rent-indices/:type")
+  rentIndices(@Param("type") type: string) {
+    return getRentIndices(type)
+  }
+
+  @Get("monthly-locks")
+  monthlyLocks() {
+    return this.contractsService.monthlyLocks()
+  }
+
+  @Patch(":id/monthly-services")
+  updateMonthlyServices(@Param("id") id: string, @Body() body: unknown) {
+    return this.contractsService.updateMonthlyServices(id, body)
   }
 
   @Get(":id")

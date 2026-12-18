@@ -1,6 +1,7 @@
 import {
   IsArray,
   IsEnum,
+  IsInt,
   IsNumber,
   IsOptional,
   IsString,
@@ -74,4 +75,9 @@ export class CreateReceiptDto {
   @IsOptional()
   @IsNumber()
   number?: number
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  monthlyServicesRevision?: number
 }

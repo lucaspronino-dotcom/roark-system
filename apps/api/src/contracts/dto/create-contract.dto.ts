@@ -1,3 +1,4 @@
+import { ContractPanelsDto } from "./contract-panels.dto"
 import { ContractStatus } from "@prisma/client"
 import {
   IsEnum,
@@ -8,7 +9,7 @@ import {
   IsUUID,
 } from "class-validator"
 
-export class CreateContractDto {
+export class CreateContractDto extends ContractPanelsDto {
   @IsString()
   @IsNotEmpty()
   folder: string
@@ -33,7 +34,19 @@ export class CreateContractDto {
   @IsUUID()
   ownerId: string
 
+  @IsString()
+  @IsOptional()
+  ownerDni?: string
+
+  @IsString()
+  @IsOptional()
+  ownerCbu?: string
+
   @IsObject()
   @IsOptional()
   settings?: Record<string, unknown>
+
+  @IsObject()
+  @IsOptional()
+  supplyNumbers?: Record<string, unknown>
 }

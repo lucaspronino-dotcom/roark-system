@@ -32,6 +32,10 @@ export class PropertyOwnerDto {
 }
 
 export class CreatePropertyDto {
+  @IsOptional()
+  @IsString()
+  propertyTaxNumber?: string
+
   @IsString()
   @IsNotEmpty()
   folder: string

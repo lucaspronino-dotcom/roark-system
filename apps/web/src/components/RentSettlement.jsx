@@ -1,5 +1,8 @@
+import { parseNumber, roundSettlementAmount } from "@/lib/settlementMoney"
+import { contractPeriodRows } from "@/lib/contractPeriods"
 import { createSettlementPdf } from "@/lib/settlementPdf"
 import { resolveRegularConcepts, createRegularConceptItem, getOwnerConceptAmount, mergeConceptDraft } from "@/lib/regularConcepts"
+import { monthlyConcepts, monthlyPeriod, parseServiceAmount } from "@/lib/monthlyServices"
 import { requiresSettlementReview } from "@/lib/legacyMigration"
 import { ArrowLeft, Download, Printer, Trash2, X } from "lucide-react"
 import { useEffect, useMemo, useState } from "react"
@@ -31,7 +34,7 @@ import {
   getNextReceiptNumber,
   getReceipts,
 } from "@/services/receiptsService"
-import { updateContract } from "@/services/contractsService"
+import { saveMonthlyServices, updateContract } from "@/services/contractsService"
 
 const settlementItems = [
   {
@@ -71,6 +74,7 @@ function RentSettlement({ contract, onBack }) {
     ),
   )
   const [regularConcepts, setRegularConcepts] = useState(initialRegularConcepts)
+  const [supplyNumbers, setSupplyNumbers] = useState(contract.supplyNumbers ?? contract.settings?.supplyNumbers ?? {})
   const [contractSettings, setContractSettings] = useState(contract.settings ?? {})
   const [noteText, setNoteText] = useState("")
   const [notes, setNotes] = useState([])
@@ -83,6 +87,9 @@ function RentSettlement({ contract, onBack }) {
   const [isAdjustmentWarningOpen, setIsAdjustmentWarningOpen] = useState(false)
   const [isRenewalReceiptWarningOpen, setIsRenewalReceiptWarningOpen] = useState(false)
   const [noticeMessage, setNoticeMessage] = useState("")
+  const [monthlyEdits, setMonthlyEdits] = useState({})
+  const [monthlySaving, setMonthlySaving] = useState(0)
+  const hasPendingMonthlyEdits = Object.keys(monthlyEdits).length > 0 || monthlySaving > 0
   const [isDraftLoaded, setIsDraftLoaded] = useState(false)
   const effectiveContract = useMemo(
     () => ({ ...contract, settings: contractSettings }),
@@ -98,14 +105,19 @@ function RentSettlement({ contract, onBack }) {
     periodReceipt && isReceiptBeforeContractStart(periodReceipt, contractStartDate)
   const needsLegacyReview = requiresSettlementReview(effectiveContract)
   const isPeriodLocked = needsLegacyReview || (isDraftLoaded && items.length === 0)
-  const visibleItems = isPeriodLocked ? [] : items
-  const total = visibleItems.reduce(
+  // También normalizar borradores anteriores sin modificar recibos emitidos.
+  const visibleItems = isPeriodLocked ? [] : items.map(item => ({
+    ...item,
+    edit: roundSettlementAmount(item.edit || 0),
+    ownerAmount: item.ownerAmount == null ? item.ownerAmount : roundSettlementAmount(item.ownerAmount),
+  }))
+  const total = roundSettlementAmount(visibleItems.reduce(
     (sum, item) =>
       item.apply ? sum + getItemTotal(item, surchargeSettings, todayDate) : sum,
     0,
-  )
-  const effectivePaidAmount = paidAmount ?? total
-  const balance = total - effectivePaidAmount
+  ))
+  const effectivePaidAmount = roundSettlementAmount(paidAmount ?? total)
+  const balance = roundSettlementAmount(total - effectivePaidAmount)
   const balanceLabel =
     balance > 0
       ? t("rentSettlement.totals.debitBalance")
@@ -181,21 +193,22 @@ function RentSettlement({ contract, onBack }) {
 
   useEffect(() => {
     saveRegularConcepts(contract.id, regularConcepts)
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setContractSettings((currentSettings) => {
-      const nextSettings = {
-        ...currentSettings,
-        regularConcepts,
-        legacyConceptsVersion: 1,
-      }
-
-      updateContract(contract.id, { settings: nextSettings }).catch(() => {
-        setNoticeMessage("No se pudieron guardar los conceptos. Volvé a intentar antes de salir.")
-      })
-
-      return nextSettings
-    })
   }, [contract.id, regularConcepts])
+
+  async function saveConcepts(nextConcepts, changes = {}) {
+    const settings = {
+      ...contractSettings,
+      regularConcepts: nextConcepts,
+      legacyConceptsVersion: 1,
+    }
+    if (changes.supplyPercentages) {
+      settings.supplyPercentages = { ...settings.supplyPercentages, ...changes.supplyPercentages }
+    }
+    const saved = await updateContract(contract.id, { settings, supplyNumbers: changes.supplyNumbers })
+    setContractSettings(saved.settings)
+    setSupplyNumbers(saved.supplyNumbers)
+    setRegularConcepts(nextConcepts)
+  }
 
   useEffect(() => {
     if (!isDraftLoaded || isPeriodLocked) {
@@ -294,6 +307,40 @@ function RentSettlement({ contract, onBack }) {
       ?.focus()
   }
 
+  async function commitMonthlyItem(item, text) {
+    const key = getTenantItemKey(item)
+    const amount = parseServiceAmount(text)
+    if (!Number.isFinite(amount)) {
+      setNoticeMessage("Ingresá un importe de servicio válido en pesos.")
+      return
+    }
+    if (amount === item.monthlyAmount) {
+      setMonthlyEdits(current => Object.fromEntries(Object.entries(current).filter(([id]) => id !== key)))
+      return
+    }
+    setMonthlySaving(count => count + 1)
+    try {
+      const saved = await saveMonthlyServices(contract.id, monthlyPeriod(parseEsDate(item.dueDate)), [{
+        category: item.monthlyCategory, conceptId: item.conceptId, amount,
+      }])
+      setIsDraftLoaded(false)
+      setContractSettings(current => (current.monthlyServicesRevision ?? 0) > saved.settings.monthlyServicesRevision
+        ? { ...current }
+        : { ...current, monthlyServices: saved.settings.monthlyServices, monthlyServicesRevision: saved.settings.monthlyServicesRevision })
+      setMonthlyEdits(current => {
+        if (current[key] !== text) return current
+        const next = { ...current }
+        delete next[key]
+        return next
+      })
+      setNoticeMessage("")
+    } catch (error) {
+      setNoticeMessage(error.message)
+    } finally {
+      setMonthlySaving(count => count - 1)
+    }
+  }
+
   async function syncRentAmountToContractSettings(item, amount) {
     if (!isRentInstallment(item.description) || !contract.id) {
       return
@@ -343,7 +390,7 @@ function RentSettlement({ contract, onBack }) {
   }
 
   function printSettlement() {
-    if (isPeriodLocked) {
+    if (isPeriodLocked || hasPendingMonthlyEdits) {
       return
     }
 
@@ -395,6 +442,7 @@ function RentSettlement({ contract, onBack }) {
   }
 
   async function saveAndPrintReceipt() {
+    if (hasPendingMonthlyEdits) return
     const printableItems = getPrintableItems(visibleItems, surchargeSettings, todayDate)
     const appliedItems = printableItems.filter((item) => item.apply)
 
@@ -438,6 +486,7 @@ function RentSettlement({ contract, onBack }) {
           total: item.totalAmount,
         })),
         kind: "TENANT_SETTLEMENT",
+        monthlyServicesRevision: contractSettings.monthlyServicesRevision ?? 0,
         number,
         paid: effectivePaidAmount,
         pdfBase64,
@@ -481,7 +530,7 @@ function RentSettlement({ contract, onBack }) {
   }
 
   function payNextPeriod() {
-    if (!nextPeriodDate || !isDraftLoaded || isSavingReceipt) return
+    if (!nextPeriodDate || !isDraftLoaded || isSavingReceipt || hasPendingMonthlyEdits) return
     setIsDraftLoaded(false)
     setPeriodDate(nextPeriodDate)
     setPaidAmount(null)
@@ -497,7 +546,7 @@ function RentSettlement({ contract, onBack }) {
             {t("rentSettlement.title")}
           </CardTitle>
           <CardAction>
-            <Button onClick={onBack} size="sm" variant="outline">
+            <Button onClick={onBack} disabled={monthlySaving > 0} size="sm" variant="outline">
               <ArrowLeft />
               {t("actions.back")}
             </Button>
@@ -560,6 +609,7 @@ function RentSettlement({ contract, onBack }) {
 
           {activeTab === "account" ? (
             <>
+              {monthlySaving ? <p role="status" className="text-muted-foreground">Guardando importe del servicio…</p> : null}
               <div className="rounded-md border">
                 <Table>
                   <TableHeader>
@@ -612,7 +662,10 @@ function RentSettlement({ contract, onBack }) {
                           </Button>
                         </TableCell>
                         <TableCell>{item.dueDate}</TableCell>
-                        <TableCell>{item.description}</TableCell>
+                        <TableCell>
+                          {item.description}
+                          {item.supplyPercentage != null && <span className="ml-1 font-medium">{item.supplyPercentage}%</span>}
+                        </TableCell>
                         <TableCell className="w-28 text-center">
                           <Input
                             aria-label={`${t("rentSettlement.columns.edit")} ${item.description}`}
@@ -621,18 +674,25 @@ function RentSettlement({ contract, onBack }) {
                             onKeyDown={(event) =>
                               focusSiblingEditInput(event, index)
                             }
-                            onChange={(event) =>
-                              updateItem(index, {
-                                edit: parseNumber(event.target.value),
-                              })
-                            }
-                            onBlur={(event) =>
-                              syncRentAmountToContractSettings(
-                                item,
-                                parseNumber(event.target.value),
-                              )
-                            }
-                            value={formatMoneyInput(item.edit)}
+                            onChange={(event) => {
+                              const text = event.target.value
+                              if (item.monthlyCategory) {
+                                setMonthlyEdits(current => ({ ...current, [getTenantItemKey(item)]: text }))
+                              } else {
+                                updateItem(index, { edit: roundSettlementAmount(parseNumber(text)) })
+                              }
+                            }}
+                            onBlur={(event) => {
+                              if (item.monthlyCategory) {
+                                const text = monthlyEdits[getTenantItemKey(item)]
+                                if (text !== undefined) commitMonthlyItem(item, text)
+                              } else {
+                                syncRentAmountToContractSettings(item, roundSettlementAmount(parseNumber(event.target.value)))
+                              }
+                            }}
+                            value={item.monthlyCategory
+                              ? monthlyEdits[getTenantItemKey(item)] ?? new Intl.NumberFormat("es-AR", { maximumFractionDigits: 0 }).format(item.monthlyAmount)
+                              : formatMoneyInput(item.edit)}
                             inputMode="numeric"
                             type="text"
                           />
@@ -689,7 +749,7 @@ function RentSettlement({ contract, onBack }) {
                     emphasized
                     label={t("rentSettlement.totals.paid")}
                     onChange={(event) =>
-                      setPaidAmount(parseNumber(event.target.value))
+                      setPaidAmount(roundSettlementAmount(parseNumber(event.target.value)))
                     }
                     rawValue={effectivePaidAmount}
                   />
@@ -699,7 +759,7 @@ function RentSettlement({ contract, onBack }) {
                     value={formatCurrency(balance)}
                   />
                   <Button
-                    disabled={!nextPeriodDate || !isDraftLoaded || isSavingReceipt}
+                    disabled={!nextPeriodDate || !isDraftLoaded || isSavingReceipt || hasPendingMonthlyEdits}
                     onClick={payNextPeriod}
                     size="lg"
                     type="button"
@@ -710,7 +770,7 @@ function RentSettlement({ contract, onBack }) {
                   <div className="grid gap-2 sm:grid-cols-2">
                     <Button
                       className="order-1 bg-muted text-muted-foreground hover:bg-muted/80 hover:text-foreground"
-                      disabled={!isDraftLoaded || isPeriodLocked}
+                      disabled={!isDraftLoaded || isPeriodLocked || hasPendingMonthlyEdits}
                       onClick={printSettlement}
                     >
                       <Printer />
@@ -718,7 +778,7 @@ function RentSettlement({ contract, onBack }) {
                     </Button>
                     <Button
                       className="order-2"
-                      disabled={!isDraftLoaded || isSavingReceipt || isPeriodLocked}
+                      disabled={!isDraftLoaded || isSavingReceipt || isPeriodLocked || hasPendingMonthlyEdits}
                       onClick={confirmAndPrintReceipt}
                     >
                       <Printer />
@@ -732,9 +792,12 @@ function RentSettlement({ contract, onBack }) {
 
           {activeTab === "extraConcepts" ? (
             <ExtraConcepts
+              contractEnd={contract.end}
               concepts={regularConcepts}
               onAddToAccount={addItemToAccount}
-              onConceptsChange={setRegularConcepts}
+              supplyNumbers={supplyNumbers}
+              supplyPercentages={contractSettings.supplyPercentages}
+              onConceptsChange={saveConcepts}
               onRemoveFromAccount={removeItemByDescription}
             />
           ) : null}
@@ -896,18 +959,6 @@ function getDaysOverdue(dueDate, todayDate, graceDays, chargeFromDay) {
 
 function parsePercentage(value) {
   return parseNumber(value) / 100
-}
-
-function parseNumber(value) {
-  const normalizedValue = String(value ?? "")
-    .replace(/\$/g, "")
-    .replace(/%/g, "")
-    .replace(/\./g, "")
-    .replace(",", ".")
-    .trim()
-  const parsedValue = Number(normalizedValue)
-
-  return Number.isFinite(parsedValue) ? parsedValue : 0
 }
 
 function getContractSurchargeSettings(contract) {
@@ -1164,7 +1215,7 @@ function createPeriodItems(
       edit: isRent ? rentAmount : item.edit,
     }
   })
-  const regularConceptItems = regularConcepts.map((concept) =>
+  const regularConceptItems = monthlyConcepts(contract?.settings, regularConcepts, periodDate, contract).map((concept) =>
     createRegularConceptItem(concept, periodDate),
   ).filter(item => item && (!contract || (
     parseEsDate(item.dueDate) >= parseEsDate(contract.startDate) &&
@@ -1277,7 +1328,7 @@ function getInstallmentNumber(contractStartDate, periodDate) {
 }
 
 function getRentAmountForInstallment(contract, installmentNumber) {
-  const periodRows = contract?.settings?.periods?.rows
+  const periodRows = contractPeriodRows(contract?.settings?.periods)
 
   if (!Array.isArray(periodRows) || periodRows.length === 0) {
     return 0
@@ -1293,7 +1344,7 @@ function getRentAmountForInstallment(contract, installmentNumber) {
 
 function updateRentAmountInContractSettings(settings, installmentNumber, amount) {
   const periods = settings?.periods ?? {}
-  const currentRows = Array.isArray(periods.rows) ? periods.rows : []
+  const currentRows = contractPeriodRows(periods)
   const formattedAmount = formatCurrency(amount)
   const targetIndex = currentRows.findIndex(
     (period) => Number(period.untilInstallment) >= installmentNumber,
@@ -1328,7 +1379,7 @@ function updateRentAmountInContractSettings(settings, installmentNumber, amount)
 
 function shouldSyncRentAmountToContractSettings(settings, installmentNumber) {
   const periods = settings?.periods ?? {}
-  const currentRows = Array.isArray(periods.rows) ? periods.rows : []
+  const currentRows = contractPeriodRows(periods)
   const targetIndex = currentRows.findIndex(
     (period) => Number(period.untilInstallment) >= installmentNumber,
   )
@@ -1349,7 +1400,7 @@ function shouldSyncRentAmountToContractSettings(settings, installmentNumber) {
 
 function getAdjustmentNotice(contract, installmentNumber) {
   const periods = contract?.settings?.periods
-  const periodRows = periods?.rows
+  const periodRows = contractPeriodRows(periods)
   const totalInstallments = Number(periods?.installments ?? 0)
   const adjustmentInterval = Number(periods?.adjustmentInterval ?? 0)
 

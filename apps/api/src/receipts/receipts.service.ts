@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException, Injectable } from "@nestjs/common"
 import { Prisma, Receipt, ReceiptKind, ReceiptOrigin } from "@prisma/client"
 
+import { lockContract } from "../contracts/monthly-services"
 import { PrismaService } from "../prisma/prisma.service"
 import { CreateReceiptDto } from "./dto/create-receipt.dto"
 
@@ -104,20 +105,33 @@ export class ReceiptsService {
     }
 
     try {
-      const receipt = await this.prisma.receipt.create({
-        data: {
-          balance: createReceiptDto.balance,
-          contractId: createReceiptDto.contractId,
-          date: parseDate(createReceiptDto.date),
-          kind: createReceiptDto.kind,
-          number,
-          paid: createReceiptDto.paid,
-          pdfBase64: createReceiptDto.pdfBase64,
-          personName: createReceiptDto.personName,
-          snapshot,
-          total: createReceiptDto.total,
-        },
-      })
+      const data = {
+        balance: createReceiptDto.balance,
+        contractId: createReceiptDto.contractId,
+        date: parseDate(createReceiptDto.date),
+        kind: createReceiptDto.kind,
+        number,
+        paid: createReceiptDto.paid,
+        pdfBase64: createReceiptDto.pdfBase64,
+        personName: createReceiptDto.personName,
+        snapshot,
+        total: createReceiptDto.total,
+      }
+      const revision = createReceiptDto.monthlyServicesRevision
+      const receipt = revision === undefined
+        ? await this.prisma.receipt.create({ data })
+        : await this.prisma.$transaction(async tx => {
+          await lockContract(tx, createReceiptDto.contractId)
+          const current = await tx.contract.findUniqueOrThrow({
+            where: { id: createReceiptDto.contractId },
+            select: { settings: true },
+          })
+          const currentSettings = current.settings as { monthlyServicesRevision?: number } | null
+          if (revision !== (currentSettings?.monthlyServicesRevision ?? 0)) {
+            throw new ConflictException("Los importes cambiaron. Volvé a abrir el estado de cuenta antes de emitir.")
+          }
+          return tx.receipt.create({ data })
+        })
 
       return toReceiptListItem(receipt)
     } catch (error) {
@@ -227,7 +241,7 @@ function formatDate(date: Date) {
   }).format(date)
 }
 
-function getReceiptPeriodKeys(receipt: Receipt) {
+export function getReceiptPeriodKeys(receipt: Pick<Receipt, "date" | "origin" | "snapshot">) {
   if (receipt.origin === ReceiptOrigin.LEGACY) return []
   const snapshot = receipt.snapshot as ReceiptSnapshot | null
   const dueDates =

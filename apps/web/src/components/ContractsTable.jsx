@@ -1,5 +1,6 @@
+import { contractEndStatus } from "@/lib/contractDates"
 import { ContractFiltersDrawer } from "@/components/ContractFiltersDrawer"
-import { filterContracts } from "@/lib/contractFilters"
+import { DEFAULT_SHOW_FINALIZED, DEFAULT_SHOW_TERMINATED, filterContracts } from "@/lib/contractFilters"
 import {
   ArrowDown,
   ArrowUp,
@@ -11,6 +12,7 @@ import {
   Coins,
   Folder,
   Home,
+  ReceiptText,
   Search,
   User,
 } from "lucide-react"
@@ -37,6 +39,9 @@ import {
 
 import { contractSortColumns, nextContractSort, sortContracts } from "@/lib/contractSorting"
 
+// La acción Nueva propiedad está oculta temporalmente en la pantalla principal.
+const SHOW_NEW_PROPERTY_ACTION = false
+
 const columnIcons = { folder: Folder, endDate: CalendarDays, address: Home, status: CircleHelp, tenant: User, owner: User }
 
 function ContractsTable({
@@ -50,12 +55,14 @@ function ContractsTable({
   onOpenContract,
   onOpenProperty,
   onOpenRentSettlement,
+  onOpenMonthlySettlements,
 }) {
   const { t } = useTranslation()
   const [isNewPropertyOpen, setIsNewPropertyOpen] = useState(false)
   const [isFinanceOpen, setIsFinanceOpen] = useState(false)
   const [search, setSearch] = useState("")
-  const [showExpired, setShowExpired] = useState(true)
+  const [showTerminated, setShowTerminated] = useState(DEFAULT_SHOW_TERMINATED)
+  const [showFinalized, setShowFinalized] = useState(DEFAULT_SHOW_FINALIZED)
   const [selectedOwner, setSelectedOwner] = useState(null)
   const [selectedPaymentDetails, setSelectedPaymentDetails] = useState(null)
   const [localSort, setLocalSort] = useState({ field: "folder", direction: "asc" })
@@ -66,7 +73,7 @@ function ContractsTable({
     onSortChange?.(next)
   }
   const sortedContracts = useMemo(() => sortContracts(contracts, sort, sortingMode), [contracts, sort, sortingMode])
-  const visibleContracts = filterContracts(sortedContracts, { search, showExpired })
+  const visibleContracts = filterContracts(sortedContracts, { search, showFinalized, showTerminated })
 
   return (
     <section className="w-full space-y-4">
@@ -87,15 +94,19 @@ function ContractsTable({
           >
             {t("mainActions.newContract")}
           </MainActionButton>
-          <MainActionButton
-            icon={Home}
-            onClick={() => setIsNewPropertyOpen(true)}
-          >
-            {t("mainActions.newProperty")}
-          </MainActionButton>
-          <MainActionButton icon={Coins} onClick={() => setIsFinanceOpen(true)}>
-            {t("mainActions.finance")}
-          </MainActionButton>
+          {SHOW_NEW_PROPERTY_ACTION && (
+            <MainActionButton icon={Home} onClick={() => setIsNewPropertyOpen(true)}>
+              {t("mainActions.newProperty")}
+            </MainActionButton>
+          )}
+          <div className="flex gap-2">
+            <MainActionButton icon={Coins} onClick={() => setIsFinanceOpen(true)}>
+              {t("mainActions.finance")}
+            </MainActionButton>
+            <MainActionButton icon={ReceiptText} onClick={onOpenMonthlySettlements}>
+              {t("mainActions.settlements")}
+            </MainActionButton>
+          </div>
         </div>
         <div className="flex justify-center lg:col-start-2">
         <div className="relative w-full max-w-sm">
@@ -110,7 +121,12 @@ function ContractsTable({
         </div>
         </div>
         <div className="flex justify-end lg:col-start-3">
-          <ContractFiltersDrawer showExpired={showExpired} onShowExpiredChange={setShowExpired} />
+          <ContractFiltersDrawer
+            showTerminated={showTerminated}
+            onShowTerminatedChange={setShowTerminated}
+            showFinalized={showFinalized}
+            onShowFinalizedChange={setShowFinalized}
+          />
         </div>
       </div>
 
@@ -294,6 +310,8 @@ function ContractRow({
   onOpenRentSettlement,
 }) {
   const expired = contract.status === "Vencido"
+  const endStatus = contractEndStatus(contract.end, new Date(), contract.settings?.termination?.date)
+  const highlightEnd = expired || endStatus === "terminated"
   const actions = createContractActions(contract, {
     onOpenContract,
     onOpenOwnerAccount,
@@ -311,7 +329,7 @@ function ContractRow({
           onClick={actions.openContract}
         />
       </TableCell>
-      <TableCell className={expired ? "text-destructive" : undefined}>
+      <TableCell className={highlightEnd ? "text-destructive" : undefined}>
         {contract.end}
       </TableCell>
       <TableCell>
@@ -322,7 +340,7 @@ function ContractRow({
         />
       </TableCell>
       <TableCell>
-        <ContractStatusBadge expired={expired} />
+        <ContractStatusBadge expired={expired} endStatus={endStatus} />
       </TableCell>
       <PersonCell
         name={contract.tenant}

@@ -17,3 +17,7 @@ function deleteOwner(id) {
 }
 
 export { createOwner, deleteOwner, getOwners, updateOwner }
+
+export function getOwner(id) {
+  return get(`/owners/${id}`)
+}

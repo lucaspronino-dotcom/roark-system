@@ -59,6 +59,8 @@ model Property {
   type      String
   status    String
   city      String
+  propertyTaxNumber String?
+  supplyNumbers Json @default("{}")
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 

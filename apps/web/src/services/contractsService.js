@@ -17,3 +17,15 @@ function deleteContract(id) {
 }
 
 export { createContract, deleteContract, getContracts, updateContract }
+
+export function getMonthlyLocks() {
+  return get("/contracts/monthly-locks")
+}
+
+export function saveMonthlyServices(id, period, changes) {
+  return patch(`/contracts/${id}/monthly-services`, { period, changes })
+}
+
+export function getRentIndices(type) {
+  return get(`/contracts/rent-indices/${type}`)
+}

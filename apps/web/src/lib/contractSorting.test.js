@@ -24,11 +24,38 @@ test("fechas por año/mes/día y vacíos o fechas inválidas siempre al final", 
 })
 
 test("texto español, acentos, mayúsculas y valores vacíos", () => {
-  for (const field of ["address", "tenant", "owner", "status"]) {
+  for (const field of ["address", "tenant", "owner"]) {
     const rows = [{ id: "a", [field]: "Zeta" }, { id: "b", [field]: "álvaro" }, { id: "c", [field]: "ALVARO" }, { id: "d", [field]: " " }]
     assert.deepEqual(ids(sortContracts(rows, { field, direction: "asc" })), ["b", "c", "a", "d"])
     assert.deepEqual(ids(sortContracts(rows, { field, direction: "desc" })), ["a", "b", "c", "d"])
   }
+})
+
+test("Estado ordena por el vencimiento de los contratos de alquiler", () => {
+  const rows = [
+    { id: "later", status: "Alquiler", end: "10/2/2100" },
+    { id: "expired", status: "Vencido", end: "9/12/2099" },
+    { id: "finalized", status: "Alquiler", end: "31/12/2000" },
+    { id: "unknown", status: "Alquiler" },
+    { id: "soon", status: "Alquiler", end: "20/12/2099" },
+    { id: "same", status: "Alquiler", end: "20/12/2099" },
+    { id: "middle", status: "Alquiler", end: "15/1/2100" },
+  ]
+  const sort = nextContractSort({ field: "folder", direction: "asc" }, "status")
+  assert.deepEqual(ids(sortContracts(rows, sort)), ["finalized", "soon", "same", "middle", "later", "unknown", "expired"])
+  assert.deepEqual(ids(sortContracts(rows, nextContractSort(sort, "status"))), ["later", "middle", "soon", "same", "unknown", "expired", "finalized"])
+})
+
+test("el listado principal prioriza los finalizados solo al ordenar por Estado", () => {
+  const rows = [
+    { id: "later", folder: "1", status: "Alquiler", end: "10/2/2100" },
+    { id: "finalized", folder: "2", status: "Alquiler", end: "31/12/2000" },
+    { id: "soon", folder: "3", status: "Alquiler", end: "20/12/2099" },
+  ]
+  assert.deepEqual(ids(sortContracts(rows, { field: "folder", direction: "asc" })), ["later", "finalized", "soon"])
+  assert.deepEqual(ids(sortContracts(rows, { field: "status", direction: "asc" })), ["finalized", "soon", "later"])
+  assert.deepEqual(ids(sortContracts(rows, { field: "status", direction: "desc" })), ["later", "soon", "finalized"])
+  assert.equal(sortContracts(rows, { field: "status", direction: "asc" }, "server"), rows)
 })
 
 test("cambiar columna reinicia ascendente y repetir alterna dirección", () => {

@@ -23,6 +23,7 @@ const initialForm = {
   address: "",
   city: "",
   ownerId: "",
+  propertyTaxNumber: "",
   participation: "100",
   administration: "5%",
   commission: "0",
@@ -104,6 +105,7 @@ function NewPropertyModal({ onClose, onSaved }) {
         status: form.status,
         address: form.address,
         city: form.city,
+        propertyTaxNumber: form.propertyTaxNumber.trim(),
         owners: [
           {
             ownerId: form.ownerId,
@@ -249,6 +251,14 @@ function NewPropertyModal({ onClose, onSaved }) {
                       onChange={updateField}
                       type="number"
                       value={form.commission}
+                    />
+                  </div>
+                  <div className="max-w-sm">
+                    <Field
+                      label={t("propertyDetail.fields.propertyTaxNumber")}
+                      name="propertyTaxNumber"
+                      onChange={updateField}
+                      value={form.propertyTaxNumber}
                     />
                   </div>
                 </div>

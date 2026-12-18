@@ -56,6 +56,7 @@ export class PropertiesService {
         data: {
           folder: createPropertyDto.folder,
           address: createPropertyDto.address,
+          propertyTaxNumber: createPropertyDto.propertyTaxNumber?.trim() || null,
           type: createPropertyDto.type,
           status: createPropertyDto.status,
           city: createPropertyDto.city,
@@ -83,6 +84,7 @@ export class PropertiesService {
         data: {
           folder: updatePropertyDto.folder,
           address: updatePropertyDto.address,
+          propertyTaxNumber: updatePropertyDto.propertyTaxNumber?.trim(),
           type: updatePropertyDto.type,
           status: updatePropertyDto.status,
           city: updatePropertyDto.city,

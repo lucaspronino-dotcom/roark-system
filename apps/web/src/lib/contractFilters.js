@@ -1,9 +1,25 @@
-// Use the same status as the table badge, without changing the contract itself.
-export function filterContracts(contracts, { search = "", showExpired = true } = {}) {
-  const query = search.toLowerCase()
-  return contracts.filter(contract =>
-    (showExpired || contract.status !== "Vencido") &&
-    [contract.folder, contract.end, contract.address, contract.status, contract.tenant, contract.owner]
-      .join(" ").toLowerCase().includes(query),
-  )
+import { contractEndStatus, isRecentlyFinalized } from "./contractDates.js"
+
+export const DEFAULT_SHOW_EXPIRED = false
+export const DEFAULT_SHOW_FINALIZED = false
+export const DEFAULT_SHOW_TERMINATED = false
+
+export function filterContracts(contracts, {
+  search = "", showFinalized = DEFAULT_SHOW_FINALIZED,
+  showTerminated = DEFAULT_SHOW_TERMINATED, today = new Date(),
+} = {}) {
+  const query = search.trim().toLowerCase()
+  return contracts.filter(contract => {
+    const result = contractEndStatus(contract.end, today, contract.settings?.termination?.date)
+    if (!query) {
+      if (result === "terminated") return showTerminated
+      if (result === "finalized") return showFinalized || isRecentlyFinalized(contract.end, today)
+      if (contract.status === "Vencido") return showFinalized
+      return true
+    }
+
+    const label = result === "terminated" ? "Rescindido" : result === "finalized" ? "Finalizado" : contract.status
+    return [contract.folder, contract.end, contract.address, label, contract.tenant, contract.owner]
+      .join(" ").toLowerCase().includes(query)
+  })
 }

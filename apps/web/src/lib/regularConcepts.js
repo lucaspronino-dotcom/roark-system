@@ -1,3 +1,4 @@
+import { roundSettlementAmount } from "./settlementMoney.js"
 const legacyMonths = ['Ene', 'Feb', 'Marz', 'Abr', 'Mayo', 'Jun', 'Jul', 'Ago', 'Sept', 'Oct', 'Nov', 'Dic']
 const money = new Intl.NumberFormat('es-AR', { style: 'currency', currency: 'ARS' })
 
@@ -52,16 +53,29 @@ export function resolveRegularConcepts(settings = {}, fallback = []) {
     .map(importLegacyConcept)]
 }
 
-export function createRegularConceptItem(concept, periodDate) {
-  if (concept.importError) return null
+export function regularConceptApplies(concept, periodDate, contract) {
+  if (concept.importError) return false
   const monthStart = new Date(periodDate.getFullYear(), periodDate.getMonth(), 1)
   const monthEnd = new Date(periodDate.getFullYear(), periodDate.getMonth() + 1, 0)
+  const activeStart = Math.max(monthStart.getTime(), parseDate(contract?.startDate)?.getTime() ?? -Infinity)
+  const activeEnd = Math.min(monthEnd.getTime(), parseDate(contract?.end)?.getTime() ?? Infinity)
   const start = concept.startDate ? parseDate(concept.startDate) : null
   const end = concept.endDate ? parseDate(concept.endDate) : null
-  if ((concept.startDate && !start) || (concept.endDate && !end) || (start && end && start > end)) return null
-  if ((start && start > monthEnd) || (end && end < monthStart)) return null
-  if (Array.isArray(concept.selectedMonths) && !concept.selectedMonths.includes(periodDate.getMonth() + 1)) return null
-  const rawAmount = concept.numericAmount ?? concept.edit ?? parseAmount(concept.amount)
+  if ((concept.startDate && !start) || (concept.endDate && !end) || (start && end && start > end)) return false
+  if (activeStart > activeEnd || (start && start.getTime() > activeEnd) || (end && end.getTime() < activeStart)) return false
+  if (Array.isArray(concept.selectedMonths) && !concept.selectedMonths.includes(periodDate.getMonth() + 1)) return false
+  return true
+}
+
+export function getRegularConceptAmount(concept) {
+  return concept.numericAmount ?? concept.edit ?? parseAmount(concept.amount)
+}
+
+export function createRegularConceptItem(concept, periodDate) {
+  if (!regularConceptApplies(concept, periodDate)) return null
+  const start = concept.startDate ? parseDate(concept.startDate) : null
+  const end = concept.endDate ? parseDate(concept.endDate) : null
+  const rawAmount = roundSettlementAmount(getRegularConceptAmount(concept))
   if (!Number.isFinite(rawAmount)) return null
   const magnitude = Math.abs(rawAmount)
   const amount = concept.tenantEffect === 'none' ? 0
@@ -70,7 +84,7 @@ export function createRegularConceptItem(concept, periodDate) {
   const ownerAmount = concept.ownerEffect === 'none' ? 0
     : concept.ownerEffect === 'discountOwner' ? -magnitude
     : concept.ownerEffect === 'addToOwner' ? magnitude : amount
-  if (amount === 0 && ownerAmount === 0) return null
+  if (amount === 0 && ownerAmount === 0 && !concept.monthlyCategory) return null
   // A monthly concept beginning after the rental due day still belongs to that month.
   const dueDate = new Date(Math.min(end?.getTime() ?? Infinity, Math.max(periodDate.getTime(), start?.getTime() ?? -Infinity)))
   const monthName = new Intl.DateTimeFormat('es-AR', { month: 'long' }).format(periodDate)
@@ -79,6 +93,9 @@ export function createRegularConceptItem(concept, periodDate) {
     description: `${monthName}/${periodDate.getFullYear()} ${concept.detail} -`,
     edit: amount, ownerAmount, conceptId: concept.id,
     conceptRevision: JSON.stringify([rawAmount, concept.tenantEffect, concept.ownerEffect, concept.startDate, concept.endDate, concept.selectedMonths]),
+    monthlyCategory: concept.monthlyCategory,
+    monthlyAmount: concept.monthlyCategory ? (concept.bill ?? magnitude) : undefined,
+    supplyPercentage: concept.percent,
     isRegularConcept: true, penalty: '$ 0,00',
   }
 }
@@ -98,5 +115,8 @@ export function validateConceptSchedule({ startDate, endDate }) {
 
 export function mergeConceptDraft(item, draftItem) {
   if (!draftItem || (item.isRegularConcept && item.conceptRevision !== draftItem.conceptRevision)) return item
-  return { ...item, ...draftItem, ownerAmount: item.ownerAmount, conceptId: item.conceptId }
+  return {
+    ...item, ...draftItem, ownerAmount: item.ownerAmount, conceptId: item.conceptId,
+    ...(item.monthlyCategory ? { edit: item.edit, monthlyCategory: item.monthlyCategory, monthlyAmount: item.monthlyAmount, supplyPercentage: item.supplyPercentage } : {}),
+  }
 }

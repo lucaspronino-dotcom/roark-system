@@ -35,8 +35,8 @@ ni localidades diferentes.
 - Tipo/estado del inmueble e índice de ajuste quedaron vacíos cuando no se pudo
   identificar el catálogo original; no se asignaron códigos ni valores inventados.
 - De los 325 conceptos antiguos, 277 están conservados por contrato en `settings.legacy.fixedConcepts`
-  y se pueden consultar en la ficha. No se aplican automáticamente a los cobros,
-  porque los códigos de imputación y las reglas históricas aún requieren conciliación.
+  como respaldo de los valores originales. En la importación inicial no se aplicaban automáticamente a los cobros,
+  porque los códigos de imputación y las reglas históricas requerían conciliación.
   Los otros 48 no encontraron contrato coincidente y solo quedaron en el respaldo privado.
   Este conteo corrige el informe inicial que atribuía los 325 a las fichas.
 - Los 1.618 recibos y movimientos antiguos se conservaron en el ODS y en la extracción
