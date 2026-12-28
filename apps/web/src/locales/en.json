@@ -118,6 +118,7 @@
   "extraConcepts.regularModal.saveError": "Could not save the change. Please try again.",
   "extraConcepts.regularModal.amount": "Amount",
   "extraConcepts.regularModal.applicationPeriod": "Application period",
+  "extraConcepts.regularModal.useName": "Use “{{name}}”",
   "extraConcepts.regularModal.concept": "Concept",
   "extraConcepts.regularModal.deliverReceipt": "Deliver receipt",
   "extraConcepts.regularModal.endDate": "End date",

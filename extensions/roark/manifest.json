@@ -1,0 +1,30 @@
+{
+  "manifest_version": 3,
+  "name": "Roark \u00b7 Coopelectric",
+  "version": "0.7.5",
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://oficinavirtual.coopelectric.com.ar/*"
+      ],
+      "js": [
+        "invoices.js"
+      ]
+    },
+    {
+      "matches": [
+        "https://app.roark.uno/*",
+        "http://dev.roark.uno/*",
+        "https://dev.roark.uno/*",
+        "http://localhost/*",
+        "http://127.0.0.1/*"
+      ],
+      "js": [
+        "bridge.js"
+      ]
+    }
+  ]
+}

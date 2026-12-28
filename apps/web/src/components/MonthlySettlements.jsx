@@ -1,3 +1,6 @@
+import { Check, Droplet, LoaderCircle, Zap } from "lucide-react"
+import { extensionUrl, useCoopelectric } from "@/lib/useCoopelectric"
+import { canCompare, invoiceInput, invoicePending, invoicePreview } from "@/lib/coopelectric"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { ContractFiltersDrawer } from "@/components/ContractFiltersDrawer"
@@ -7,7 +10,7 @@ import { requiresSettlementReview } from "@/lib/legacyMigration"
 import { getPendingFrom } from "@/lib/periodPreferences"
 import { sortContracts } from "@/lib/contractSorting"
 import {
-  getMonthlyCells, isContractInMonth, isMonthlyContractVisible, monthlyCellTitle, monthlyDate, monthlyPeriod, nextMonthlyCell,
+  getMonthlyCells, isContractInMonth, isMonthlyContractVisible, monthlyCellTitle, monthlySupply, monthlyDate, monthlyPeriod, nextMonthlyCell,
   normalizeText, parseServiceAmount, planMonthlyPaste, serviceLabels,
 } from "@/lib/monthlyServices"
 import { getContracts, getMonthlyLocks, saveMonthlyServices } from "@/services/contractsService"
@@ -108,6 +111,26 @@ export default function MonthlySettlements({ onBack }) {
     normalizeText([contract.folder, contract.tenant, contract.address].join(" ")).includes(query),
   )
 
+  const coope = useCoopelectric(period, rows)
+  const previews = new Map()
+  const imports = new Map()
+  let confirmations = 0
+  const [editedKeys, setEditedKeys] = useState(() => new Set())
+  for (const row of rows) {
+    if (!coope.result?.rowIds?.has(row.id)) continue
+    for (const cell of row.cells) {
+      const key = cellKey(period, row.id, cell.category)
+      if (editedKeys.has(key) || !canCompare(row, cell, drafts[key])) continue
+      const preview = invoicePreview(coope.result, period, cell.category, monthlySupply(row, cell))
+      if (preview) previews.set(key, preview)
+      const amount = invoiceInput(preview, row, cell, drafts[key])
+      if (amount !== undefined) {
+        imports.set(key, amount)
+        if (cell.updated && parseServiceAmount(amount) === cell.amount) confirmations++
+      }
+    }
+  }
+
   function storeDrafts(next) {
     draftsRef.current = next
     setDrafts(next)
@@ -129,6 +152,8 @@ export default function MonthlySettlements({ onBack }) {
   function send(id, entries) {
     const changes = entries.filter(({ key, text }) => submitted.current.get(key)?.text !== text)
     if (!changes.length) return
+    // Una edición guardada sigue teniendo prioridad hasta la próxima consulta.
+    setEditedKeys(previous => new Set([...previous, ...changes.map(change => change.key)]))
     changes.forEach(change => submitted.current.set(change.key, change))
     setSaving(count => count + 1)
     setSaved(false)
@@ -168,7 +193,7 @@ export default function MonthlySettlements({ onBack }) {
       setError("Ingresá un importe válido en pesos.")
       return
     }
-    if (amount === cell.amount && !submitted.current.has(key)) {
+    if (amount === cell.amount && !imports.has(key) && !submitted.current.has(key)) {
       writeDraft(row.id, cell.category, undefined)
       return
     }
@@ -178,7 +203,7 @@ export default function MonthlySettlements({ onBack }) {
       return
     }
     return {
-      key, text, payload: { category: cell.category, conceptId: cell.conceptId, amount, mode, detail: description },
+      key, text, payload: { category: cell.category, conceptId: cell.conceptId, amount, mode, detail: description, source: imports.has(key) ? "coopelectric" : undefined },
     }
   }
 
@@ -188,15 +213,23 @@ export default function MonthlySettlements({ onBack }) {
   }
 
   function saveAll() {
+    if (imports.size) storeDrafts({ ...Object.fromEntries(imports), ...draftsRef.current })
+    let manualService
     for (const row of periodRows) {
-      const changes = row.cells.filter(cell => cell.configured).map(cell => getChange(row, cell)).filter(Boolean)
+      const changes = []
+      for (const cell of row.cells) {
+        const key = cellKey(period, row.id, cell.category)
+        if (row.locked || cell.ambiguous || draftsRef.current[key] === undefined) continue
+        if (!cell.configured) {
+          manualService ??= { row, cell }
+          continue
+        }
+        const change = getChange(row, cell)
+        if (change) changes.push(change)
+      }
       if (changes.length) send(row.id, changes)
     }
-    const unconfigured = periodRows.find(row => !row.locked && row.cells.some(cell => !cell.configured &&
-      !cell.ambiguous && draftsRef.current[cellKey(period, row.id, cell.category)] !== undefined))
-    const cell = unconfigured?.cells.find(cell => !cell.configured && !cell.ambiguous &&
-      draftsRef.current[cellKey(period, unconfigured.id, cell.category)] !== undefined)
-    if (cell) commit(unconfigured, cell)
+    if (manualService) commit(manualService.row, manualService.cell)
   }
 
   function navigate(event, row, cell, rowIndex, columnIndex) {
@@ -248,7 +281,8 @@ export default function MonthlySettlements({ onBack }) {
   const cells = visiblePeriodRows.flatMap(row => row.cells)
   const updated = cells.filter(cell => cell.updated).length
   const previous = cells.filter(cell => cell.configured && !cell.updated).length
-  const pending = Object.keys(drafts).filter(key => key.startsWith(`${period}|`)).length
+  const newAmounts = imports.size - confirmations
+  const pending = imports.size + Object.keys(drafts).filter(key => key.startsWith(`${period}|`)).length
 
   return (
     <section className="min-w-0 space-y-3">
@@ -267,13 +301,51 @@ export default function MonthlySettlements({ onBack }) {
         </label>
         <Input className="max-w-72 max-md:col-span-2 max-md:h-11 max-md:max-w-none max-md:text-base" aria-label="Buscar contrato" placeholder="Carpeta, inquilino o propiedad" value={search} onChange={event => setSearch(event.target.value)} />
         <ContractFiltersDrawer showExpired={showExpired} onShowExpiredChange={setShowExpired} triggerClassName="max-md:size-11" monthly />
-        <Button className="ml-auto max-md:col-span-3 max-md:h-11 max-md:w-full" onClick={saveAll} disabled={!loaded || !pending || saving > 0}>Guardar cambios</Button>
+        <div className="ml-auto flex gap-2 max-md:col-span-3 max-md:w-full max-sm:flex-col">
+          <Button
+            type="button"
+            className="bg-green-100 text-green-900 hover:bg-green-200 max-md:h-11 max-md:flex-1 max-sm:flex-none dark:bg-green-900 dark:text-green-100 dark:hover:bg-green-800"
+            disabled={!loaded}
+            onClick={() => {
+              setEditedKeys(new Set(submitted.current.keys()))
+              coope.connect()
+            }}
+          >
+            <span className="flex items-center -space-x-0.5" aria-hidden="true">
+              <Zap />
+              <Droplet />
+            </span>
+            Conectar con Coopelectric
+          </Button>
+          <Button className="max-md:h-11 max-md:flex-1 max-sm:flex-none" onClick={saveAll} disabled={!loaded || !pending || saving > 0}>Guardar cambios</Button>
+        </div>
       </div>
-      <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-sm" aria-live="polite">
-        <span>{query ? `${rows.length} de ` : ""}{visiblePeriodRows.length} contratos</span>
-        <span className="text-green-700 dark:text-green-400">{updated} actualizados</span>
-        <span className="text-muted-foreground">{previous} con importe anterior</span>
-        <span className="rounded bg-muted px-2">Sin servicio</span>
+      {coope.result?.status === "install" && (
+        <div role="alert" className="flex flex-wrap items-center gap-3 rounded border bg-card p-3 text-sm">
+          <div className="flex-1">
+            <p className="font-medium">Roark no pudo detectar la extensión en esta pestaña.</p>
+            <p>Si ya está instalada, guardá los cambios y recargá Roark con Ctrl + F5. Si sigue sin responder, revisá el acceso a este sitio en chrome://extensions.</p>
+          </div>
+          <Button asChild><a href={extensionUrl} download>Descargar extensión para Chrome</a></Button>
+        </div>
+      )}
+      <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-sm empty:hidden" aria-live="polite">
+        {coope.message && <span role="status" className="font-medium">{coope.message}</span>}
+        {coope.result?.legacy && ["login", "expired", "navigate", "loading", "error", "ready"].includes(coope.status) && (
+          <Button asChild variant="outline"><a href={extensionUrl} download>Descargar actualización de la extensión</a></Button>
+        )}
+        {coope.result?.status === "ready" && (
+          <span>{coope.result.invoices.length === 1 ? "1 factura" : `${coope.result.invoices.length} facturas`} del período · {newAmounts === 1 ? "1 importe nuevo" : `${newAmounts} importes nuevos`}
+            {confirmations > 0 && (confirmations === 1 ? " · 1 coincidencia para guardar" : ` · ${confirmations} coincidencias para guardar`)}
+            {!previews.size && " · No hay suministros editables de Agua o Luz en las filas visibles"}
+            {!imports.size && [...previews.values()].some(item => item.reason) && " · Revisá los avisos (!) de cada suministro"}
+            {coope.result.failed > 0 && ` · Coopelectric no pudo cargar las facturas de ${coope.result.failed} suministro(s) tras reintentar. Volvé a conectar.`}
+            {!coope.result.invoices.length && coope.result.latestPeriod && coope.result.latestPeriod !== period &&
+              ` · Último período encontrado: ${coope.result.latestPeriod.split("-").reverse().join("/")}. Revisá el período de la factura, que puede diferir del vencimiento.`}
+            {coope.result.skipped > 0 && ` · ${coope.result.skipped} comprobantes incompletos`}
+            {coope.result.loggedOut === false && " · No se pudo confirmar el cierre de sesión de Coopelectric"}
+          </span>
+        )}
         {pending ? <span>{pending} pendientes</span> : null}
         {saving ? <span>Guardando…</span> : saved && !error ? <span>Guardado correctamente</span> : null}
       </div>
@@ -314,7 +386,16 @@ export default function MonthlySettlements({ onBack }) {
                   {row.cells.map((cell, columnIndex) => {
                     const key = cellKey(period, row.id, cell.category)
                     const title = monthlyCellTitle(row, cell)
-                    const text = drafts[key]
+                    const supply = monthlySupply(row, cell)
+                    const loading = !editedKeys.has(key) && (!coope.result || coope.result.rowIds?.has(row.id)) && invoicePending(coope.status, supply, row, cell, drafts[key])
+                    const imported = imports.has(key)
+                    const preview = previews.get(key)
+                    const matches = preview && !preview.reason && Number.isFinite(parseServiceAmount(preview.amount))
+                    const fromCoopelectric = cell.source === "coopelectric" && drafts[key] === undefined
+                    const checkLabel = imported ? "Coopelectric · Sin guardar"
+                      : fromCoopelectric ? "Coopelectric · Guardado"
+                      : matches ? "Coopelectric · Coincide" : null
+                    const text = drafts[key] === undefined ? imports.get(key) : drafts[key]
                     const label = `${serviceLabels[cell.category]} · ${row.folder} · ${row.tenant}`
                     return (
                       <td role="cell" title={title} key={cell.category} className="relative border-b border-l p-0.5 max-md:min-w-0 max-md:border-0 max-md:p-0">
@@ -324,7 +405,8 @@ export default function MonthlySettlements({ onBack }) {
                           ref={input => { if (input) inputs.current.set(key, input); else inputs.current.delete(key) }}
                           aria-label={label}
                           aria-description={title}
-                          className={`h-8 min-w-24 scroll-ml-72 scroll-mr-3 scroll-mt-10 scroll-mb-3 rounded-sm border-transparent px-1 text-right tabular-nums max-md:h-11 max-md:min-w-0 max-md:border-input max-md:px-2 max-md:text-base ${cell.updated ? "pr-7 max-md:pr-12 text-green-700 dark:text-green-400" : cell.configured ? "text-muted-foreground" : "bg-muted dark:bg-muted"}`}
+                          aria-busy={loading || undefined}
+                          className={`${loading || checkLabel ? "pl-6!" : ""} h-8 min-w-24 scroll-ml-72 scroll-mr-3 scroll-mt-10 scroll-mb-3 rounded-sm border-transparent px-1 text-right tabular-nums max-md:h-11 max-md:min-w-0 max-md:border-input max-md:px-2 max-md:text-base ${cell.updated ? "pr-7 max-md:pr-12" : ""} ${cell.updated || imported ? "text-green-700 dark:text-green-400" : cell.configured ? "text-muted-foreground" : "bg-muted dark:bg-muted"}`}
                           value={text === null && cell.previous !== undefined ? money.format(cell.previous) : text ?? (cell.configured ? money.format(cell.amount) : "")}
                           placeholder={cell.ambiguous ? "Revisar" : undefined}
                           disabled={row.locked || cell.ambiguous}
@@ -343,12 +425,27 @@ export default function MonthlySettlements({ onBack }) {
                           onKeyDown={event => navigate(event, row, cell, rowIndex, columnIndex)}
                           onPaste={event => paste(event, rowIndex, columnIndex)}
                         />
+                        {checkLabel && !loading && (
+                          <span role="img" title={checkLabel} aria-label={checkLabel} className="absolute left-2 top-1/2 -translate-y-1/2 cursor-help text-blue-600 max-md:top-auto max-md:bottom-3 max-md:translate-y-0 dark:text-blue-400">
+                            <Check className="size-4" strokeWidth={3} aria-hidden="true" />
+                          </span>
+                        )}
+                        {loading && (
+                          <span role="status" title={coope.message} className="absolute left-2 top-1/2 -translate-y-1/2 text-sky-700 max-md:top-auto max-md:bottom-3 max-md:translate-y-0 dark:text-sky-300">
+                            <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
+                            <span className="sr-only">Consultando {label}</span>
+                          </span>
+                        )}
                         {cell.updated && !row.locked ? (
                           <button type="button" tabIndex={-1} className="absolute inset-y-0 right-1 px-1 text-muted-foreground hover:text-foreground max-md:inset-y-auto max-md:right-0 max-md:bottom-0 max-md:size-11" aria-label={`Restaurar importe anterior · ${label}`} title="Restaurar importe anterior" onClick={() => {
                             writeDraft(row.id, cell.category, null)
                             commit(row, cell)
                           }}>↶</button>
                         ) : null}
+                        {preview && !matches && <div className="pr-5 text-right text-xs text-sky-700 dark:text-sky-300">
+                          {preview.reason ? <span className="cursor-help font-bold" title={preview.reason} aria-label={preview.reason}>!</span>
+                            : <span>Importe inválido</span>}
+                        </div>}
                       </td>
                     )
                   })}
@@ -359,6 +456,12 @@ export default function MonthlySettlements({ onBack }) {
           </table>
         </div>
       </div>
+      <footer className="flex flex-wrap items-center gap-x-5 gap-y-1 text-sm">
+        <span>{query ? `${rows.length} de ` : ""}{visiblePeriodRows.length} contratos</span>
+        <span className="text-green-700 dark:text-green-400">{updated} actualizados</span>
+        <span className="text-muted-foreground">{previous} con importe anterior</span>
+        <span className="rounded bg-muted px-2">Sin servicio</span>
+      </footer>
     </section>
   )
 }

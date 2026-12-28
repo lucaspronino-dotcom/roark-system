@@ -20,8 +20,12 @@ export function parseSupplyPercentage(value) {
 
 export const serviceCategories = Object.keys(serviceLabels)
 
+export function monthlySupply(contract, cell) {
+  return (contract.supplyNumbers ?? contract.settings?.supplyNumbers)?.[cell.category]?.trim()
+}
+
 export function monthlyCellTitle(contract, cell) {
-  const number = (contract.supplyNumbers ?? contract.settings?.supplyNumbers)?.[cell.category]?.trim()
+  const number = monthlySupply(contract, cell)
   return [
     number && `Suministro de ${serviceLabels[cell.category].toLowerCase()}: ${number}`,
     cell.ambiguous && 'Revisá la categoría de los conceptos regulares del contrato',
@@ -102,7 +106,7 @@ export function getMonthlyAmount(settings, category, concept, period) {
     entries[key][category]?.conceptId === concept.id).sort().at(-1)
   const previous = roundSettlementAmount(previousPeriod ? entries[previousPeriod][category].amount : Math.abs(getRegularConceptAmount(concept)))
   const updated = current?.conceptId === concept.id && !current.single
-  return { amount: updated ? roundSettlementAmount(current.amount) : previous, previous, updated }
+  return { amount: updated ? roundSettlementAmount(current.amount) : previous, previous, updated, ...(updated && current.source ? { source: current.source } : {}) }
 }
 
 function isEditableConcept(concept, date, contract) {
@@ -126,7 +130,7 @@ export function getMonthlyCells(contract, date) {
     const entry = contract.settings?.monthlyServices?.[period]?.[category]
     const matching = concepts.filter(concept => serviceCategory(concept) === category)
     if (ambiguous.has(category) || matching.length > 1 || matching.some(concept => !concept.id) || (entry?.single && matching.length)) return { category, ambiguous: true }
-    if (entry?.single) return { category, configured: true, updated: true, amount: roundSettlementAmount(entry.amount), conceptId: entry.conceptId }
+    if (entry?.single) return { category, configured: true, updated: true, ...(entry.source ? { source: entry.source } : {}), amount: roundSettlementAmount(entry.amount), conceptId: entry.conceptId }
     const concept = matching[0]
     if (!concept) return { category }
     return { category, configured: true, conceptId: concept.id, ...getMonthlyAmount(contract.settings, category, concept, period) }

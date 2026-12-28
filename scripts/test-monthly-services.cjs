@@ -72,3 +72,14 @@ test('issued periods expose the tenant snapshot amount for display', async () =>
   }] } })
   assert.deepEqual(await service.monthlyLocks(), { [id]: { '2026-11': { 'water-1': 85.25 } } })
 })
+
+test('conserva el origen de Coopelectric hasta cambiar el importe manualmente', () => {
+  const period = '2026-11'
+  const change = { ...water, source: 'coopelectric' }
+  const saved = applyMonthlyChanges(base, period, readMonthlyChanges({ period, changes: [change] }).changes)
+  assert.equal(saved.monthlyServices[period].water.source, 'coopelectric')
+  assert.deepEqual(applyMonthlyChanges(saved, period, [change]), saved)
+  const manual = applyMonthlyChanges(saved, period, [{ ...water, amount: 50 }])
+  assert.equal(manual.monthlyServices[period].water.source, undefined)
+  assert.throws(() => readMonthlyChanges({ period, changes: [{ ...change, category: 'gas' }] }))
+})

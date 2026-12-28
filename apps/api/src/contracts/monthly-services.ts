@@ -14,6 +14,7 @@ export const serviceLabels = {
 export type MonthlyEntry = {
   conceptId: string
   amount: number
+  source?: "coopelectric"
   detail?: string
   single?: boolean
 }
@@ -23,6 +24,7 @@ type Change = {
   conceptId?: string
   amount: number | null
   mode?: "single" | "regular"
+  source?: "coopelectric"
   detail?: string
 }
 
@@ -37,6 +39,8 @@ export function readMonthlyChanges(body: unknown) {
   for (const change of changes) {
     if (!change || typeof change.category !== "string" || !Object.hasOwn(serviceLabels, change.category) ||
         categories.has(change.category) ||
+        (change.source !== undefined && (change.source !== "coopelectric" ||
+          !["water", "electricity"].includes(change.category) || !change.conceptId || change.amount === null)) ||
         (change.amount !== null && (typeof change.amount !== "number" || change.amount < 0 ||
           change.amount > 999999999999 || Number(change.amount.toFixed(2)) !== change.amount)) ||
         (change.conceptId !== undefined && (typeof change.conceptId !== "string" || !change.conceptId || change.conceptId.length > 150)) ||
@@ -82,7 +86,7 @@ export function applyMonthlyChanges(settingsJson: Prisma.JsonValue, period: stri
   const entries = { ...monthlyServices[period] }
   const regularConcepts = [...(settings.regularConcepts ?? [])]
   let changed = false
-  for (const { category, conceptId, amount, mode, detail } of changes) {
+  for (const { category, conceptId, amount, mode, detail, source } of changes) {
     const entry = entries[category]
     if (amount === null) {
       if (entry && entry.conceptId === conceptId) {
@@ -124,9 +128,9 @@ export function applyMonthlyChanges(settingsJson: Prisma.JsonValue, period: stri
         numericAmount: amount, startDate: `1/${month}/${year}`, tenantEffect: "addToPayment", ownerEffect: "none",
       })
     }
-    if (entry?.conceptId !== targetId || entry.amount !== amount || Boolean(entry.single) !== Boolean(single) ||
+    if (entry?.conceptId !== targetId || entry.amount !== amount || entry.source !== source || Boolean(entry.single) !== Boolean(single) ||
         (single && entry.detail !== description)) {
-      entries[category] = { conceptId: targetId, amount, ...(single ? { single, detail: description } : {}) }
+      entries[category] = { conceptId: targetId, amount, ...(source ? { source } : {}), ...(single ? { single, detail: description } : {}) }
       changed = true
     }
   }

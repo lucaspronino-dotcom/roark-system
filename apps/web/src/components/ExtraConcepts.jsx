@@ -1,14 +1,15 @@
 import { roundSettlementAmount } from "@/lib/settlementMoney"
-import { parseSupplyPercentage, serviceCategory, serviceLabels, supplies } from "@/lib/monthlyServices"
+import { normalizeText, parseSupplyPercentage, serviceCategory, serviceLabels, supplies } from "@/lib/monthlyServices"
 import { validateConceptSchedule } from "@/lib/regularConcepts"
 import {
   ArrowLeft,
   Plus,
   CalendarDays,
+  ChevronDown,
   Save,
   Trash2,
 } from "lucide-react"
-import { useState } from "react"
+import { useId, useState } from "react"
 import { useTranslation } from "react-i18next"
 
 import { Button } from "@/components/ui/button"
@@ -255,6 +256,80 @@ function ExtraConcepts({
   )
 }
 
+function ConceptNameInput({ value, onChange }) {
+  const { t } = useTranslation()
+  const id = useId()
+  const [open, setOpen] = useState(false)
+  const [active, setActive] = useState(-1)
+  const query = normalizeText(value.trim())
+  const options = Object.values(serviceLabels).filter(label => normalizeText(label).includes(query))
+  const custom = query && !options.some(label => normalizeText(label) === query)
+  if (custom) options.push(value.trim())
+
+  function close() {
+    setOpen(false)
+    setActive(-1)
+  }
+
+  function select(label) {
+    onChange(label)
+    close()
+  }
+
+  function navigate(event) {
+    if (event.key === "Escape") close()
+    if (event.key === "Enter" && open && active >= 0) {
+      event.preventDefault()
+      select(options[active])
+    }
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return
+    event.preventDefault()
+    setOpen(true)
+    const next = event.key === "ArrowDown" ? (active + 1) % options.length
+      : active <= 0 ? options.length - 1 : active - 1
+    setActive(next)
+    requestAnimationFrame(() => document.getElementById(`${id}-${next}`)?.scrollIntoView({ block: "nearest" }))
+  }
+
+  return (
+    <div className="relative">
+      <Input
+        role="combobox"
+        aria-label={t("extraConcepts.regularModal.concept")}
+        aria-autocomplete="list"
+        aria-expanded={open}
+        aria-controls={open ? id : undefined}
+        aria-activedescendant={active >= 0 ? `${id}-${active}` : undefined}
+        autoComplete="off"
+        className="pr-8"
+        value={value}
+        onFocus={() => setOpen(true)}
+        onClick={() => setOpen(true)}
+        onBlur={close}
+        onKeyDown={navigate}
+        onChange={event => {
+          onChange(event.target.value)
+          setActive(-1)
+          setOpen(true)
+        }}
+      />
+      <ChevronDown aria-hidden="true" className="pointer-events-none absolute right-2 top-2 size-4 text-muted-foreground" />
+      {open && (
+        <ul id={id} role="listbox" className="absolute z-10 mt-1 max-h-64 w-full overflow-auto rounded-md border bg-popover p-1 text-sm text-popover-foreground shadow-md">
+          {options.map((label, index) => (
+            <li key={label} id={`${id}-${index}`} role="option" aria-selected={index === active}
+              className="cursor-pointer rounded-sm px-2 py-1.5 break-words hover:bg-accent hover:text-accent-foreground aria-selected:bg-accent aria-selected:text-accent-foreground"
+              onMouseDown={event => event.preventDefault()}
+              onClick={() => select(label)}>
+              {custom && index === options.length - 1 ? t("extraConcepts.regularModal.useName", { name: label }) : label}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  )
+}
+
 function RegularConceptModal({ concept, contractEnd, supplyNumbers = {}, supplyPercentages = {}, onClose, onDelete, onSave }) {
   const { t } = useTranslation()
   const isEditing = Boolean(concept)
@@ -376,10 +451,7 @@ function RegularConceptModal({ concept, contractEnd, supplyNumbers = {}, supplyP
 
           <div className="grid max-w-lg gap-4">
             <Field label={t("extraConcepts.regularModal.concept")}>
-              <Input
-                onChange={(event) => setConceptName(event.target.value)}
-                value={conceptName}
-              />
+              <ConceptNameInput value={conceptName} onChange={setConceptName} />
             </Field>
 
             {isEditing && (

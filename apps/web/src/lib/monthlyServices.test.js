@@ -156,3 +156,17 @@ test('la planilla usa el suministro de la propiedad aunque el contrato conserve 
   contract.supplyNumbers = {}
   assert.equal(monthlyCellTitle(contract, { category: 'gas' }), undefined)
 })
+
+test('el tic de Coopelectric pertenece al concepto y mes guardados, sin heredarse', () => {
+  const water = { ...urban, detail: 'Agua', id: 'water' }
+  const entry = { conceptId: water.id, amount: 100, source: 'coopelectric' }
+  const contract = { settings: { regularConcepts: [water], monthlyServices: { '2026-11': { water: entry } } } }
+  const cell = month => getMonthlyCells(contract, monthlyDate(month)).find(item => item.category === 'water')
+  assert.equal(cell('2026-11').source, 'coopelectric')
+  assert.equal(cell('2026-12').source, undefined)
+  entry.conceptId = 'otro'
+  assert.equal(cell('2026-11').source, undefined)
+  entry.single = true
+  contract.settings.regularConcepts = []
+  assert.equal(cell('2026-11').source, 'coopelectric')
+})

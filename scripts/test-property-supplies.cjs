@@ -43,6 +43,13 @@ async function run() {
     assert.equal((await service.findOne(first.id)).settings?.supplyPercentages, undefined)
     assert.equal((await service.findOne(first.id)).supplyNumbers.water, '456')
     assert.equal((await service.findOne(second.id)).supplyNumbers.water, '00123')
+    const period = '2027-01'
+    const water = { category: 'water', conceptId: 'regular:water', amount: 2345 }
+    await service.updateMonthlyServices(next.id, { period, changes: [water] })
+    await service.updateMonthlyServices(next.id, { period, changes: [{ ...water, source: 'coopelectric' }] })
+    const listed = (await service.findAll()).find(contract => contract.id === next.id)
+    assert.equal(listed.settings.monthlyServices[period].water.source, 'coopelectric')
+    assert.equal(listed.settings.monthlyServices[period].water.amount, water.amount)
     throw rollback
   }).catch(error => { if (error !== rollback) throw error })
   console.log('OK: suministros compartidos por propiedad, cambios de prueba revertidos')

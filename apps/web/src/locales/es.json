@@ -118,6 +118,7 @@
   "extraConcepts.regularModal.saveError": "No se pudo guardar el cambio. Volvé a intentarlo.",
   "extraConcepts.regularModal.amount": "Monto",
   "extraConcepts.regularModal.applicationPeriod": "Periodo de aplicacion",
+  "extraConcepts.regularModal.useName": "Usar «{{name}}»",
   "extraConcepts.regularModal.concept": "Concepto",
   "extraConcepts.regularModal.deliverReceipt": "Entregar comprobante",
   "extraConcepts.regularModal.endDate": "Fecha fin",

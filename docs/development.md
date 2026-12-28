@@ -231,6 +231,11 @@ Para probarlo con dos inquilinos y un propietario existentes en desarrollo,
 ejecutá `docker compose -f docker-compose.dev.yml exec -T api node scripts/test-property-supplies.cjs`.
 La prueba revierte la transacción al terminar.
 
+Al crear o editar un concepto regular, el campo Concepto sugiere los nombres
+de las columnas del liquidador y filtra por texto sin distinguir mayúsculas
+ni tildes. También acepta nombres libres sin crear columnas nuevas.
+Se puede elegir con el mouse o con las flechas y Enter.
+
 Al crear o editar un concepto regular de luz, agua o gas, la categoría
 automática o manual habilita el número y el porcentaje de la ficha. El número
 se guarda en la propiedad y el porcentaje en el contrato, en la misma operación
@@ -314,3 +319,57 @@ la transacción.
 Se puede ingresar al crear una propiedad o editar haciendo clic en la partida
 junto a Fecha de alta en Datos principales. El cambio se confirma con «Guardar
 y salir» y se comparte entre los contratos de la misma propiedad.
+
+### Piloto de Coopelectric en Chrome
+
+Cada clic en «Conectar con Coopelectric» verifica la extensión en el navegador
+actual. La consulta funciona aunque la extensión no informe su versión.
+Si no se detecta, el liquidador ofrece «Descargar extensión para Chrome».
+Solo ese botón descarga el ZIP. Extraerlo en una carpeta permanente. En `chrome://extensions`,
+activar el modo desarrollador y elegir «Cargar descomprimida» sobre la carpeta
+que contiene `manifest.json`. Para actualizar, reemplazar los archivos de la
+carpeta instalada y recargar la extensión. Después de actualizar la extensión, guardar los cambios pendientes y recargar cada pestaña de Roark con Ctrl + F5. Chrome puede invalidar la conexión de las pestañas abiertas. Desde la versión 0.7.3 la extensión avisa si hace falta recargar. Chrome debe
+permitir que la extensión acceda a Roark y a la oficina virtual.
+
+Elegir período y conectar. La extensión abre la oficina, espera el ingreso y
+desde la versión 0.7.4 elige «Cerrar sesión» en la cuenta de Coopelectric al completar
+la lectura. Espera hasta cinco segundos el regreso al ingreso y cierra la ventana.
+Si no confirma el cierre, conserva las facturas y muestra un aviso. El cierre puede
+afectar otras pestañas del mismo perfil. Cambiar de mes abre otra consulta y puede
+requerir volver a ingresar.
+Comparar Agua con la factura del período y suministro del tooltip, sin usar
+el vencimiento. Durante la consulta, el indicador gira en las celdas de Agua y Luz con
+suministro y concepto activo, salvo las bloqueadas, ambiguas o con cambios manuales pendientes.
+Los casilleros oscuros sin concepto se omiten aunque tengan suministro.
+La factura única del período y suministro se muestra en la celda con un tic azul.
+«Guardar cambios» registra el importe del mes aunque coincida con el valor
+heredado. Si el importe ya estaba guardado para ese mes, solo se actualiza
+cuando difiere. Si el importe coincide y todavía no tiene marca, aparece
+como coincidencia para guardar. «Guardar cambios» registra la verificación
+sin cambiar el importe. Al guardar un importe importado, la entrada mensual conserva
+`source: "coopelectric"` y el tic azul sigue visible al reabrir el liquidador.
+La marca no se hereda al mes siguiente y se elimina al modificar manualmente
+el importe o restaurarlo. Las ediciones posteriores prevalecen hasta volver a conectar.
+Solo se completan carpetas visibles
+al iniciar la consulta que sigan visibles con el filtro y la búsqueda actuales.
+Para incluir nuevas carpetas al ampliar el filtro, volver a conectar. El contador informa las facturas del
+mes y los importes nuevos. La versión 0.7.0 reconoce páginas con sesión activa también fuera de Inicio y abre Facturas con rutas con o sin #. La versión 0.7.1 admite también `https://dev.roark.uno` si el servidor tiene HTTPS configurado con un certificado válido. La extensión no configura HTTPS en el servidor.
+Para actualizar el paquete, incrementar la versión del manifiesto, ajustar
+`extensionUrl` y ejecutar desde la raíz
+`zip -j apps/web/public/roark-coopelectric-0.7.5.zip extensions/roark/{manifest.json,background.js,bridge.js,invoices.js}`
+con la nueva versión.
+
+Desde la versión 0.7.5 se reintenta una vez la carga de los suministros que
+la oficina marca con error. Si persiste algún fallo, se avisa en la planilla
+y se conservan las facturas disponibles. Si falta el período elegido, se indica
+el último período leído cuando está disponible. No se importan otros meses.
+
+La extensión lee las tarjetas de Facturas y pagos, incluidas las pagadas,
+y expande «Ver más comprobantes». Mantener los filtros predeterminados.
+Solo consulta el historial disponible en pantalla. La vuelta al login después
+de consultar se interpreta como sesión vencida. Desde la versión 0.7.2, si la oficina
+pide iniciar sesión durante la lectura, la ventana vuelve al frente. La consulta
+espera sin límite de tiempo en la pantalla de ingreso y retoma el mismo período
+al entrar. Mantener abiertas la planilla y la ventana de Coopelectric. La extensión depende del
+marcado de la oficina virtual. Los resultados duran en memoria en la planilla,
+y completan las celdas editables visibles sin pisar cambios. «Guardar cambios» incorpora los importes visibles. Las ediciones manuales mantienen el guardado al salir de la celda. La extensión no accede a cookies ni tokens.
